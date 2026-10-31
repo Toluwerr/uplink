@@ -1917,3 +1917,26 @@ Stage Summary:
 - Rule going forward: every task ends with scripts/uplink_rebuild/sync_github.sh.
 - Only the GitHub token can't be stored (chicken-and-egg with a private repo) - the user supplies it once per reset; everything else is in the repo.
 - Next Task ID 60.
+---
+Task ID: 60
+Agent: main (Super Z)
+Task: Per user request: full STRUCTURAL redesign of the dashboard. Keep the visual language (fonts, palette, tokens, borders/shadows) but rebuild the layout from scratch, rename sections freely, make it professional/clean/aesthetic. Not incremental tweaks - a real redesign.
+
+Work Log:
+- Old structure: one 840px card with sections stacked (header / Connect / Sessions / Agent / Handoff / footer). New structure: an operations console.
+  1. Sticky full-width top bar: UplinkMark + Uplink + "Roblox executor bridge" divider subtitle | live status word + dot | solid-ink primary button "Link executor".
+  2. NEW pipeline strip: three connected status tiles GAME CLIENT -> BRIDGE -> AI agent (custom SVG connector arrows, vertical below sm), each with status dot, 26px mark (avatar / UplinkMark / AI logo), value + sub line (player + Live Xs / Online + 28 tools + queued / AI label + connected Xs). Tells the product story at a glance.
+  3. Executor setup: collapsible full-width Panel (auto-collapses on first client, sawSession kept), opened from the top bar button or the Clients empty state.
+  4. Two-column workspace (lg grid-cols-12, single column below): LIVE FEED panel (col-span-7) is now the star - agent identity in its header (AiMark + label + model + Connected Xs), 320px/220px log window with 48px top fade mask, per-row ok/error colors, feed footer with command/event counts + last-activity age. Sidebar (col-span-5): CLIENTS panel (compact rows: 42px game cover, player, status dot + Live/Stale, game name with placeName tooltip, executor+facts line, hover highlight, hairline dividers, max-h scroll) + AGENT HANDOFF panel.
+  5. Full-width footer bar (mt-auto sticky-footer): pluralized facts + "1.2s poll / agent activity" (was "1s" - now honest).
+- Renames: Sessions -> Clients (+ "No clients linked" empty state with Open setup action), Connect panel -> Executor setup / "Link executor" button, Agent section -> Live feed, Handoff -> Agent handoff, "No session" -> "No client", "Syncing" -> "Connecting". Kept user-specified strings verbatim: "No agent connected" (with RedX) and the agent-connected empty-feed line. Handoff/snippet text content unchanged (functional contract); brief API untouched.
+- Shared components extracted: Panel (title/count/right slot, min-w-0), Btn (outline + solid ink variants + focus-visible ring), StatusDot (tone map), PipeTile, Connector (h/v arrows), MarkPlaceholder; GameCover/AvatarImg parameterized by size (42-row / 26-tile); FeedWindow (was LineWindow) with pin-within-24px autoscroll kept.
+- globals.css: .line-window -> .feed-window (thin scrollbar + mask-image top fade) + .thin-scroll utility for the clients list.
+- BUGS FOUND + FIXED during verification: (a) mobile 390px had 994px horizontal overflow - grid auto-track sized to feed-row min-content because the truncate detail span was a flex item with min-width:auto; fixed with min-w-0 on grid items (Panel, sidebar column) and every truncate flex item (feed detail, client player name, feed header label/model). (b) handoff pre long curl lines visually cut off at the card edge - now whitespace-pre-wrap + [overflow-wrap:anywhere] (no horizontal scroll, copies identically). (c) mobile feed rows truncated detail too early - rows now flex-wrap: detail drops to its own full-width line below sm, inline ml-auto at sm+. (d) eslint was scanning uplink-repo/ (the new backup mirror) producing 1664 phantom problems - added to ignores.
+- Behaviors preserved: localStorage token bootstrap (uplink_visitor_token + uplink_token), 1.2s poll, auto-collapse setup on first session, session sort (mine first, lastSeen desc), status words, session facts, gamecover/avatar asset URLs with fallbacks, copy buttons 1500ms Copied flip, no em dashes anywhere, red-X not-connected state.
+- Verification: lint 0, tsc 0, e2e_local.py 66/66. Agent-browser: desktop 1280 (status Live 0s, tiles toluwer30/Online/Claude, 12-col grid, overflowX 0, all images naturalWidth>0: avatar 150px, claude logo, 512px real universe cover), setup toggle opens/closes, Copy handoff flips Copied, mobile 390 (overflowX 0, zero wide elements, tiles stacked with vertical arrows, feed rows two-line), empty state fresh visitor (No client + No clients linked + No agent connected + RedX present + setup open first visit), zero console/page errors. VLM audits: desktop clean (no overlap/clipping, tiles aligned with arrows, balanced columns), mobile clean after the wrap fixes (two-line feed rows "scannable rhythm"). Screenshots: download/uplink-redesign-desktop.png, download/uplink-redesign-mobile.png.
+
+Stage Summary:
+- The dashboard is now an operations console: app chrome + pipeline diagram + feed-dominant workspace, same visual language (paper/ink/line tokens, Inter + JetBrains Mono).
+- Publish required to push the redesign to the live URL; visitor tokens and the handoff/snippet contract are unchanged, so nothing breaks for the user or agents on publish.
+- Next Task ID 61.

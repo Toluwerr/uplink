@@ -35,7 +35,14 @@
   }
 }
 
-.line-window {
+.thin-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line-strong) transparent;
+}
+
+.feed-window {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+  mask-image: linear-gradient(to bottom, #0000 0, #000 48px);
+  -webkit-mask-image: linear-gradient(to bottom, #0000 0, #000 48px);
 }
