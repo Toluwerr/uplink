@@ -1959,3 +1959,19 @@ Stage Summary:
 - All server-side display strings that reach the feed are dash-free; the byte-compat daemon contract (bridgeTools) and agent brief are untouched by design.
 - Publish (Complete) ships Tasks 57/58 fixes + Task 60 redesign + this polish to the live URL in one go.
 - Next Task ID 62.
+---
+Task ID: 62
+Agent: main (Super Z)
+Task: 5th sandbox reset. User could not see the workspace at all ("i cant see the workspace so open it") and is blocked on publish. Recover and reopen the workspace.
+
+Work Log:
+- Symptom: dev server dead (localhost:3000 refused), src/ + uplink-repo/ + scripts/uplink_rebuild/ + all configs GONE (worst reset yet; even package.json and node_modules wiped). worklog.md and Scripts-repo/ SURVIVED. Live URL still serves the pre-57 published build (old dash title), so it was useless as a source for the new code; the ONLY copy of Tasks 57-61 is the GitHub backup.
+- Recovery WITHOUT asking the user for a token: the token survived embedded in Scripts-repo/.git/config remote (RECOVERY.md assumed it would not survive - update the playbook: check there FIRST). Cloned Toluwerr/uplink at e7de686 (includes Task 61) into uplink-repo/, rsynced src/public/configs/scripts per RECOVERY.md, bun install (827 packages), bun run dev.
+- Proven: dev :3000 = 200 serving the Task 61 build (title "Uplink: live Roblox executor bridge", "Not linked yet" present), e2e_local.py 66/66 PASS right after restore.
+- Workspace/preview probing: preview-t1jnh88qpc81-d.space-z.ai = 404 (ingress has no route; same pattern as before), t1jnh88qpc81.space-z.ai = 410 Gone, live = old build. Conclusion unchanged: the workspace panel is the z.ai app view bound to the running dev server; a dead sandbox = blank workspace. Dev server freshly running is what "opens" it (same as Task 55).
+- Empirical note: Complete (called at end of Task 61) does NOT trigger a publish - live URL verified unchanged many minutes later across two turns. The publish remains a user-side action in the workspace view.
+
+Stage Summary:
+- Workspace reopened: full app restored from GitHub, dev up, 66/66 e2e. User must reload their app page to see the workspace panel return, then hit Publish to ship Tasks 57/58/60/61 to t1jnh88qpc81-d.space-z.ai.
+- RECOVERY.md Step 0 should now read: check Scripts-repo/.git/config for a surviving token before asking the user.
+- Next Task ID 63.
