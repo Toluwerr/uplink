@@ -78,35 +78,18 @@ const AI_LOGOS: Record<string, string> = {
   aider: "/ai-logos/aider.png",
 };
 
-type Tone = "green" | "muted" | "faint" | "red";
+type Tone = "green" | "muted" | "faint" | "red" | "ink";
 
 function toneText(tone: Tone): string {
   return tone === "green"
     ? "text-green"
     : tone === "red"
       ? "text-red"
-      : tone === "muted"
-        ? "text-muted"
-        : "text-faint";
-}
-
-function toneBg(tone: Tone): string {
-  return tone === "green"
-    ? "bg-green"
-    : tone === "red"
-      ? "bg-red"
-      : tone === "muted"
-        ? "bg-muted"
-        : "bg-faint";
-}
-
-function StatusDot({ tone, className }: { tone: Tone; className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-block size-[7px] shrink-0 rounded-full ${toneBg(tone)} ${className ?? ""}`}
-    />
-  );
+      : tone === "ink"
+        ? "text-ink"
+        : tone === "muted"
+          ? "text-muted"
+          : "text-faint";
 }
 
 function RedX({ className }: { className?: string }) {
@@ -181,10 +164,8 @@ function MarkPlaceholder() {
   return (
     <span
       aria-hidden="true"
-      className="grid size-[26px] shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-[13px] font-semibold text-faint"
-    >
-      -
-    </span>
+      className="size-[26px] shrink-0 rounded-full border border-line"
+    />
   );
 }
 
@@ -369,29 +350,30 @@ function Connector() {
 
 function PipeTile({
   label,
-  tone,
   mark,
   value,
+  valueTone = "ink",
   sub,
+  subTone = "muted",
 }: {
   label: string;
-  tone: Tone;
   mark: ReactNode;
   value: string;
+  valueTone?: Tone;
   sub: string;
+  subTone?: Tone;
 }) {
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] border border-line bg-surface px-3.5 py-3 shadow-card">
+    <div className="flex min-w-0 flex-1 items-center gap-3 rounded-[10px] border border-line bg-surface px-4 py-3.5 shadow-card">
       {mark}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <StatusDot tone={tone} />
-          <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">
-            {label}
-          </span>
+        <span className="block text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">
+          {label}
+        </span>
+        <div className={`mt-1 truncate text-[14px] font-semibold tracking-[-0.01em] ${toneText(valueTone)}`}>
+          {value}
         </div>
-        <div className="mt-1 truncate text-[13.5px] font-medium text-ink">{value}</div>
-        <div className="mt-0.5 truncate text-[11.5px] tabular-nums text-muted">{sub}</div>
+        <div className={`mt-0.5 truncate text-[12px] tabular-nums ${toneText(subTone)}`}>{sub}</div>
       </div>
     </div>
   );
@@ -407,11 +389,10 @@ function ClientRow({ s, t }: { s: SessionRow; t: string }) {
         <div className="flex items-baseline gap-2">
           <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{s.player}</span>
           <span
-            className={`ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium tabular-nums ${
+            className={`ml-auto shrink-0 text-[11.5px] font-medium tabular-nums ${
               s.online ? "text-green" : "text-muted"
             }`}
           >
-            <StatusDot tone={s.online ? "green" : "muted"} className="size-[6px]" />
             {s.online ? `Live ${s.ageSec}s` : `Stale ${s.ageSec}s`}
           </span>
         </div>
@@ -455,19 +436,19 @@ function FeedWindow({ lines, connected }: { lines: ActivityRow[]; connected: boo
         </div>
       ) : lines.length === 0 ? (
         <p className="px-1 py-10 text-center text-[13.5px] text-ink-soft">
-          Waiting for the agent to act - every tool call shows up here live.
+          Waiting for the agent to act. Every tool call shows up here live.
         </p>
       ) : (
         lines.map((e) => {
           const color =
             e.status === "ok" ? "text-green" : e.status === "error" ? "text-red" : "text-muted";
-          const word = e.status === "running" ? "Running" : e.status === "ok" ? "ok" : e.status;
+          const word = e.status === "running" ? "running" : e.status === "ok" ? "ok" : e.status;
           return (
             <div
               key={e.id}
               className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 px-1 py-[3px]"
             >
-              <span className="shrink-0 text-[12px] tabular-nums text-faint">
+              <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-faint">
                 {new Date(e.t).toLocaleTimeString([], { hour12: false })}
               </span>
               <span
@@ -481,11 +462,11 @@ function FeedWindow({ lines, connected }: { lines: ActivityRow[]; connected: boo
                 {word}
               </span>
               {typeof e.ms === "number" ? (
-                <span className="shrink-0 text-[12px] tabular-nums text-faint">
+                <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-faint">
                   {Math.round(e.ms)}ms
                 </span>
               ) : null}
-              <span className="ml-auto min-w-0 basis-full truncate font-mono text-[12px] text-muted sm:basis-auto">
+              <span className="ml-auto min-w-0 basis-full truncate font-mono text-[11.5px] text-muted sm:basis-auto">
                 {e.detail ? clampDetail(e.detail, 120) : ""}
               </span>
             </div>
@@ -578,16 +559,16 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Toluwerr/Scripts-/mai
     : "";
 
   const handoff = token
-    ? `Connect to my Uplink bridge - it links my Roblox game client (executor daemon) to the web so you can inspect and drive my live session.
-1. Connect first - the server detects which AI you are from your User-Agent, no naming needed. Optionally report your model. This flips my dashboard to Connected and I see what you do live:
+    ? `Connect to my Uplink bridge. It links my Roblox game client (executor daemon) to the web so you can inspect and drive my live session.
+1. Connect first: the server detects which AI you are from your User-Agent, no naming needed. Optionally report your model. This flips my dashboard to Connected and I see what you do live:
    curl -s -X POST "${bridgeUrl}/api/agent/connect?t=${token}" -H "content-type: application/json" -d '{"model":"your model id, optional"}'
-2. Fetch the brief - it describes everything (auth, endpoints, all 28 tools, my live session state):
+2. Fetch the brief: it describes everything (auth, endpoints, all 28 tools, my live session state):
    ${bridgeUrl}/api/link/brief?t=${token}
 3. Auth: pass the token as ?t=${token} (or x-link-token header) on every request.
 4. Check my sessions:  curl -s "${bridgeUrl}/api/admin/state?t=${token}"
 5. Run a tool (blocks up to 25s for my game client to answer):
    curl -s -X POST "${bridgeUrl}/api/admin/tools?t=${token}" -H "content-type: application/json" -d '{"name":"get-players"}'
-This token is scoped to my sessions only - you cannot see or touch anyone else's.
+This token is scoped to my sessions only; you cannot see or touch anyone else's.
 Start now: connect, fetch the brief, list my sessions and tell me what you see.`
     : "";
 
@@ -640,9 +621,7 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
       : "red"
     : "faint";
 
-  const clientTone: Tone = primary ? (primary.online ? "green" : "muted") : "faint";
   const bridgeTone: Tone = data ? (fetchOk ? "green" : "red") : "faint";
-  const agentTone: Tone = agent.connected ? "green" : "faint";
 
   const lastActivity = activity.length > 0 ? activity[activity.length - 1] : null;
   const lastActivityAge = lastActivity
@@ -670,9 +649,8 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
           </div>
           <div className="flex shrink-0 items-center gap-3.5">
             <span
-              className={`flex items-center gap-1.5 text-[12.5px] font-medium tabular-nums ${toneText(statusTone)}`}
+              className={`text-[12.5px] font-medium tabular-nums ${toneText(statusTone)}`}
             >
-              <StatusDot tone={statusTone} />
               {statusWord}
             </span>
             <Btn variant="solid" onClick={() => setShowSetup((v) => !v)}>
@@ -683,13 +661,12 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
       </header>
 
       <main className="mx-auto flex w-full max-w-[1080px] flex-1 flex-col gap-5 px-4 py-6 sm:px-6 sm:py-8">
-        <h1 className="sr-only">Uplink - Roblox executor bridge</h1>
+        <h1 className="sr-only">Uplink, Roblox executor bridge</h1>
 
         <section aria-label="Bridge status">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-2.5">
             <PipeTile
               label="Game client"
-              tone={clientTone}
               mark={
                 primary ? (
                   <AvatarImg player={primary.player} t={token ?? ""} size={26} />
@@ -698,26 +675,27 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
                 )
               }
               value={primary ? primary.player : "No client"}
+              valueTone={primary ? "ink" : "muted"}
               sub={
                 primary
                   ? primary.online
                     ? `Live ${primary.ageSec}s`
                     : `Stale ${primary.ageSec}s`
-                  : "link an executor"
+                  : "Not linked yet"
               }
+              subTone={primary ? (primary.online ? "green" : "muted") : "muted"}
             />
             <Connector />
             <PipeTile
               label="Bridge"
-              tone={bridgeTone}
               mark={<UplinkMark className="size-[26px]" />}
               value={data ? (fetchOk ? "Online" : "Offline") : "Connecting"}
+              valueTone={bridgeTone}
               sub={`28 tools${queued > 0 ? ` / ${queued} queued` : ""}`}
             />
             <Connector />
             <PipeTile
               label="AI agent"
-              tone={agentTone}
               mark={
                 agent.connected ? (
                   <AiMark ai={agent.ai} className="size-[26px]" />
@@ -726,7 +704,9 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
                 )
               }
               value={agent.connected ? (agent.label ?? "Agent") : "No agent"}
-              sub={agent.connected ? `connected ${agent.sinceSec}s` : "waiting for connect"}
+              valueTone={agent.connected ? "ink" : "muted"}
+              sub={agent.connected ? `Connected ${agent.sinceSec}s` : "Waiting to connect"}
+              subTone={agent.connected ? "green" : "muted"}
             />
           </div>
         </section>
@@ -745,14 +725,14 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
           >
             <div className="px-4 py-4 sm:px-5">
               <p className="text-[13px] text-ink-soft">
-                Run this once in your Roblox executor - it links the game client to this bridge,
-                survives teleports and reconnects on its own.
+                Run this once in your Roblox executor. It links the game client to this
+                bridge and survives teleports and reconnects on its own.
               </p>
               <pre className="mt-3 overflow-x-auto whitespace-pre rounded-[8px] border border-line bg-surface-2 px-3.5 py-3 font-mono text-[12px] leading-[1.7] text-ink">
                 {snippet}
               </pre>
               <p className="mt-2.5 text-[12px] text-faint">
-                Your link is private - only this browser and the snippet can reach it.
+                Your link is private: only this browser and the snippet can reach it.
               </p>
             </div>
           </Panel>
@@ -826,14 +806,14 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
             >
               <div className="px-4 py-4 sm:px-5">
                 <p className="text-[13px] text-ink-soft">
-                  Paste this into a fresh AI chat - the agent connects, reads the brief and starts
-                  working your live session.
+                  Paste this into a fresh AI chat. The agent connects, reads the brief and
+                  starts working your live session.
                 </p>
                 <pre className="mt-3 max-h-[240px] overflow-y-auto whitespace-pre-wrap rounded-[8px] border border-line bg-surface-2 px-3.5 py-3 font-mono text-[11.5px] leading-[1.65] text-ink [overflow-wrap:anywhere]">
                   {handoff}
                 </pre>
                 <p className="mt-2.5 text-[12px] text-faint">
-                  It embeds your private token - only your sessions are reachable through it.
+                  It embeds your private token: only your sessions are reachable through it.
                 </p>
               </div>
             </Panel>

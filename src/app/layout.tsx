@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.UPLINK_BRIDGE_URL || "https://t1jnh88qpc81-d.space-z.ai",
   ),
-  title: "Uplink - live Roblox executor bridge",
+  title: "Uplink: live Roblox executor bridge",
   description:
     "A real-time bridge between Roblox executors and the web. Connect an agent, watch it work your live session.",
   openGraph: {

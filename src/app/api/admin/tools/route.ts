@@ -13,7 +13,7 @@ import { WAIT_MS } from "@/lib/linkConfig";
 export const dynamic = "force-dynamic";
 
 const NO_CLIENT =
-  "no client connected for your sessions - run the executor snippet from the site";
+  "no client connected for your sessions; run the executor snippet from the site";
 
 export async function GET(req: Request) {
   const auth = authFromRequest(req);

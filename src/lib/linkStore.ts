@@ -390,7 +390,7 @@ class LinkStore {
       kind: "connect",
       label: id.label,
       status: "ok",
-      detail: agent.model ? `connected - ${agent.model}` : "connected",
+      detail: agent.model ? `connected: ${agent.model}` : "connected",
     });
     return {
       ok: true,
