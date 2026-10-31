@@ -41,6 +41,33 @@ mkdir -p prisma && cp uplink-repo/prisma/schema.prisma prisma/
 The daemon repo: clone `https://$GITHUB_TOKEN@github.com/Toluwerr/Scripts-.git` into
 `Scripts-repo` (it is public; the token is only needed for pushing changes).
 
+## Step 2b — restore the Publish pipeline (platform infra)
+
+The Publish button runs `/home/z/my-project/.zscripts/build.sh`. Sandbox resets wipe
+it (Task 63: a publish failed exactly because of this). It is backed up in the repo
+under `platform-infra/`:
+
+```bash
+mkdir -p .zscripts
+rsync -a uplink-repo/platform-infra/zscripts/ .zscripts/
+cp uplink-repo/platform-infra/Caddyfile uplink-repo/platform-infra/.env .
+for d in db mini-services examples tests; do rsync -a uplink-repo/platform-infra/$d/ $d/; done
+chmod +x .zscripts/*.sh
+```
+
+Then validate before telling the user to publish (use a UNIQUE id, and delete the
+dryrun dirs after - a reused id double-copies and inflates the tar):
+
+```bash
+BUILD_ID=dryrun_taskN bash .zscripts/build.sh   # must end EXIT 0 with a ~23MB tar.gz
+rm -rf /tmp/build_fullstack_dryrun_taskN*
+```
+
+Fallback if the repo copy is somehow missing too: the platform keeps a persistent
+mirror of the workspace at `/tmp/my-project` (rsync-without-delete semantics, so it
+retains files the resets erased) - copy `.zscripts/`, the root Caddy file, `db/`,
+`mini-services/`, `examples/`, `tests/` from there.
+
 ## Step 3 — bring it up
 
 ```bash

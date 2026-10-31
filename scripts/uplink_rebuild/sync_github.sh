@@ -4,7 +4,9 @@
 # Usage:  bash scripts/uplink_rebuild/sync_github.sh ["commit message"]
 #
 # Backs up: src/ public/ prisma/ configs, daemon/GameLink.lua (from Scripts-repo),
-#           scripts/uplink_rebuild/ (this toolkit), worklog.md, README.md, RECOVERY.md.
+#           scripts/uplink_rebuild/ (this toolkit), worklog.md, README.md, RECOVERY.md,
+#           platform-infra/ (.zscripts, Caddyfile, db, mini-services, examples, tests, .env)
+#           - without .zscripts the Publish button fails (Task 63).
 # The token is read from the Scripts-repo remote (or $GITHUB_TOKEN) and never printed.
 set -euo pipefail
 
@@ -42,6 +44,19 @@ rsync -a "$WS/worklog.md" "$REPO_DIR/worklog.md"
 for f in package.json bun.lock next.config.ts tsconfig.json tsconfig.check.json \
          tailwind.config.ts postcss.config.mjs eslint.config.mjs components.json; do
   [ -f "$WS/$f" ] && rsync -a "$WS/$f" "$REPO_DIR/$f"
+done
+
+# --- platform infra (Task 63): the Publish pipeline. .zscripts is hidden, so it
+# --- is mirrored under platform-infra/ in the repo (restore path is in RECOVERY.md).
+mkdir -p "$REPO_DIR/platform-infra"
+if [ -d "$WS/.zscripts" ]; then
+  rsync -a --delete --exclude='.git' "$WS/.zscripts/" "$REPO_DIR/platform-infra/zscripts/"
+fi
+for f in Caddyfile .env; do
+  [ -f "$WS/$f" ] && rsync -a "$WS/$f" "$REPO_DIR/platform-infra/$f"
+done
+for d in db mini-services examples tests; do
+  [ -d "$WS/$d" ] && rsync -a --delete --exclude='.git' "$WS/$d/" "$REPO_DIR/platform-infra/$d/"
 done
 
 # --- commit + push ---
