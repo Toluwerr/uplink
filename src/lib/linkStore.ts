@@ -20,6 +20,7 @@ import { isMaster } from "./linkAuth";
 import { detectAi, AiIdentity } from "./aiDetect";
 import { peekGameName, warmGameName } from "./robloxAssets";
 import { TOOL_GROUPS, TOOLS } from "./bridgeTools";
+import { mcpStore } from "./mcp/store";
 
 export type HelloPayload = {
   sid?: string;
@@ -435,6 +436,84 @@ class LinkStore {
     });
   }
 
+  // ---------- MCP additions (additive; REST behavior above is untouched) ----------
+
+  /**
+   * Namespace-scoped enqueue for the MCP integration: an explicit sid may be
+   * targeted only when the session belongs to that same namespace (unlike the
+   * REST path, which restricts sid targeting to the master token).
+   */
+  enqueueForOwner(
+    owner: string,
+    toolName: string,
+    code: string,
+    explicitSid?: string,
+  ): Cmd | null {
+    this.sweep();
+    const now = Date.now();
+    let candidates: Session[];
+    if (explicitSid) {
+      const s = this.sessions.get(explicitSid);
+      // strict ownership: the namespace can only ever reach its own sessions
+      if (!s || s.owner !== owner) return null;
+      candidates = [s];
+    } else {
+      candidates = [...this.sessions.values()].filter((s) => s.owner === owner);
+    }
+    const reachable = candidates
+      .filter((s) => now - s.lastSeen <= ENQUEUE_WINDOW_SEC * 1000)
+      .sort((a, b) => b.lastSeen - a.lastSeen);
+    const target = reachable[0];
+    if (!target) return null;
+    const cmd: Cmd = {
+      id: ++this.cmdSeq,
+      owner,
+      code,
+      targetSid: target.sid,
+      by: `tool:${toolName}(mcp)`,
+      queuedAt: now,
+      status: "queued",
+      sentAt: null,
+      ok: null,
+      value: null,
+      errorText: null,
+      doneAt: null,
+    };
+    this.cmds.push(cmd);
+    if (this.cmds.length > MAX_CMDS) this.cmds.splice(0, this.cmds.length - MAX_CMDS);
+    return cmd;
+  }
+
+  /** Detailed live status of one session, namespace-scoped (master sees all). */
+  sessionStatusFor(token: string, sid: string): Record<string, unknown> | null {
+    this.sweep();
+    const s = this.sessions.get(sid);
+    if (!s) return null;
+    if (!(s.owner === token || isMaster(token))) return null;
+    const now = Date.now();
+    const g = peekGameName(s.placeId, s.universeId, s.publicName);
+    if (g && s.gameName !== g) s.gameName = g;
+    return {
+      sid: s.sid,
+      player: s.player,
+      placeId: s.placeId,
+      placeName: s.placeName,
+      universeId: s.universeId,
+      gameName: s.gameName ?? s.publicName ?? s.placeName,
+      executor: s.executor,
+      transport: s.transport,
+      jobId: s.jobId,
+      startedAt: s.startedAt,
+      lastSeen: s.lastSeen,
+      online: now - s.lastSeen <= ONLINE_SEC * 1000,
+      ageSec: Math.round((now - s.lastSeen) / 1000),
+      uptimeSec: Math.max(0, Math.round((now - s.startedAt) / 1000)),
+      heartbeats: s.heartbeats,
+      cmdsDone: s.cmdsDone,
+      lastState: s.lastState,
+    };
+  }
+
   // ---------- reads ----------
 
   private visibleSessions(token: string): Session[] {
@@ -494,6 +573,7 @@ class LinkStore {
           }
         : { connected: false, ai: null, label: null, model: null, sinceSec: 0 },
       activity,
+      mcp: mcpStore.statusFor(token, scope === "owner"),
     };
   }
 

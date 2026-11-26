@@ -43,6 +43,41 @@ type StateData = {
     sinceSec: number;
   };
   activity?: ActivityRow[];
+  mcp?: McpState;
+};
+
+type McpGrantRow = {
+  id: string;
+  clientName: string;
+  scopes: string[];
+  createdAt: number;
+  lastUsedAt: number;
+  revoked: boolean;
+};
+
+type McpConnectionRow = {
+  id: string;
+  clientName: string;
+  clientVersion: string;
+  protocolVersion: string;
+  connectedAt: number;
+  lastActivityAt: number;
+  connectedSec: number;
+  idleSec: number;
+  state: "connected" | "disconnected";
+  requests: {
+    active: number;
+    completed: number;
+    failed: number;
+    count: number;
+    avgMs: number;
+  };
+};
+
+type McpState = {
+  grants?: McpGrantRow[];
+  connections?: McpConnectionRow[];
+  audit?: Array<{ t: number; kind: string; clientName: string; detail: string; status: string }>;
 };
 
 const AI_LABELS: Record<string, string> = {
@@ -477,6 +512,248 @@ function FeedWindow({ lines, connected }: { lines: ActivityRow[]; connected: boo
   );
 }
 
+function McpPanel({
+  token,
+  bridgeUrl,
+  mcp,
+  onRefresh,
+}: {
+  token: string | null;
+  bridgeUrl: string;
+  mcp: McpState | null;
+  onRefresh: () => void;
+}) {
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [showHowTo, setShowHowTo] = useState(false);
+
+  const mcpUrl = `${bridgeUrl}/mcp`;
+  const grants = mcp?.grants ?? [];
+  const connections = mcp?.connections ?? [];
+  const liveConnections = connections.filter((c) => c.state === "connected");
+
+  const copy = async (text: string, setFlag: (v: boolean) => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFlag(true);
+      window.setTimeout(() => setFlag(false), 1500);
+    } catch {
+      setFlag(false);
+    }
+  };
+
+  const runTest = async () => {
+    if (!token) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await fetch(`/api/mcp/admin?t=${encodeURIComponent(token)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "test" }),
+      });
+      const d = (await res.json()) as {
+        ok?: boolean;
+        protocolVersion?: string;
+        tools?: number;
+        ms?: number;
+        step?: string;
+        detail?: string;
+      };
+      if (d.ok) {
+        setTestResult(
+          `ok - MCP ${d.protocolVersion} handshake + tools/list (${d.tools} tools) in ${d.ms}ms`,
+        );
+      } else {
+        setTestResult(`failed at ${d.step ?? "unknown"}: ${String(d.detail ?? "").slice(0, 140)}`);
+      }
+    } catch {
+      setTestResult("failed: network error");
+    }
+    setTesting(false);
+  };
+
+  const mcpAction = async (body: Record<string, unknown>) => {
+    if (!token) return;
+    try {
+      await fetch(`/api/mcp/admin?t=${encodeURIComponent(token)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      // the next poll refreshes state anyway
+    }
+    onRefresh();
+  };
+
+  return (
+    <Panel
+      title="AI integrations · MCP"
+      count={liveConnections.length}
+      right={
+        <>
+          <Btn onClick={() => void copy(mcpUrl, setCopiedUrl)}>
+            {copiedUrl ? "Copied" : "Copy MCP URL"}
+          </Btn>
+          <Btn onClick={() => void runTest()} disabled={testing}>
+            {testing ? "Testing…" : "Test connection"}
+          </Btn>
+          <Btn onClick={() => setShowHowTo((v) => !v)}>
+            {showHowTo ? "Hide how to connect" : "How to connect"}
+          </Btn>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4 px-4 py-4 sm:px-5">
+        <div>
+          <p className="text-[13px] text-ink-soft">
+            Connect ChatGPT and other MCP-compatible AI clients to this bridge over the
+            standardized MCP protocol. They sign in with OAuth, see only your sessions, and can
+            only run read-only diagnostic tools.
+          </p>
+          <p className="mt-2 font-mono text-[12px] text-muted break-all">{mcpUrl}</p>
+          {testResult ? (
+            <p
+              className={`mt-2 text-[12.5px] font-medium ${
+                testResult.startsWith("ok") ? "text-green" : "text-red"
+              }`}
+            >
+              {testResult}
+            </p>
+          ) : null}
+        </div>
+
+        {showHowTo ? (
+          <div className="rounded-[10px] border border-line bg-surface-2 px-4 py-3.5">
+            <p className="text-[13px] font-semibold text-ink">Connecting ChatGPT</p>
+            <ol className="mt-2 flex list-decimal flex-col gap-1.5 pl-5 text-[12.5px] leading-relaxed text-ink-soft">
+              <li>
+                In ChatGPT open <span className="font-medium text-ink">Settings → Advanced</span>{" "}
+                and enable <span className="font-medium text-ink">Developer mode</span> (custom
+                connectors require it; availability depends on your plan - not every subscription
+                supports private MCP connectors).
+              </li>
+              <li>
+                Go to <span className="font-medium text-ink">Connectors</span> (Apps &amp;
+                Connectors) and click{" "}
+                <span className="font-medium text-ink">Add new connector</span> / Create.
+              </li>
+              <li>Paste the MCP URL above (it must be the public HTTPS URL).</li>
+              <li>
+                ChatGPT discovers the OAuth flow and asks you to sign in - approve it on the
+                Uplink authorization page that opens. The client is linked to this browser&apos;s
+                bridge token.
+              </li>
+              <li>
+                Use it in chat: ask ChatGPT about your live sessions and it will call the
+                read-only diagnostic tools (each tool run asks for approval by default).
+              </li>
+            </ol>
+            <p className="mt-2.5 text-[11.5px] leading-relaxed text-faint">
+              Any MCP-compatible client works the same way (the protocol version is negotiated
+              automatically; the server follows the MCP 2025-11-25 authorization spec: OAuth 2.1,
+              PKCE, scoped tokens). Note: ChatGPT connectivity from this deployment is documented
+              but not verified end-to-end here - MCP spec compliance is verified by the local test
+              suite.
+            </p>
+          </div>
+        ) : null}
+
+        <div className="flex flex-col gap-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-muted">
+            AI connections
+          </p>
+          {connections.length === 0 ? (
+            <p className="px-1 py-2 text-[13px] text-ink-soft">
+              No AI clients connected yet. They appear here the moment one authorizes and
+              initializes an MCP session.
+            </p>
+          ) : (
+            connections.map((c) => (
+              <div
+                key={c.id}
+                className="flex flex-col gap-2 rounded-[10px] border border-line bg-surface px-4 py-3"
+              >
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                  <span className="text-[13.5px] font-semibold text-ink">{c.clientName}</span>
+                  {c.clientVersion ? (
+                    <span className="font-mono text-[11.5px] text-muted">v{c.clientVersion}</span>
+                  ) : null}
+                  <span className="font-mono text-[11px] text-faint">{c.protocolVersion}</span>
+                  <span
+                    className={`ml-auto text-[12px] font-medium ${
+                      c.state === "connected" ? "text-green" : "text-muted"
+                    }`}
+                  >
+                    {c.state === "connected" ? `Connected ${c.connectedSec}s` : "Disconnected"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] tabular-nums text-muted">
+                  <span>last activity {c.idleSec}s ago</span>
+                  <span>
+                    requests {c.requests.active} active / {c.requests.completed} ok /{" "}
+                    {c.requests.failed} failed
+                  </span>
+                  <span>avg {c.requests.avgMs}ms</span>
+                  <span className="text-faint">read-only tools</span>
+                </div>
+                {c.state === "connected" ? (
+                  <div className="flex">
+                    <Btn
+                      className="ml-auto"
+                      onClick={() => void mcpAction({ action: "disconnect", sessionId: c.id })}
+                    >
+                      Disconnect
+                    </Btn>
+                  </div>
+                ) : null}
+              </div>
+            ))
+          )}
+        </div>
+
+        {grants.length > 0 ? (
+          <div className="flex flex-col gap-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.09em] text-muted">
+              Authorized AI clients
+            </p>
+            {grants.map((g) => (
+              <div
+                key={g.id}
+                className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 rounded-[10px] border border-line bg-surface px-4 py-3"
+              >
+                <span className="text-[13px] font-medium text-ink">{g.clientName}</span>
+                <span className="font-mono text-[11.5px] text-muted">{g.scopes.join(" ")}</span>
+                <span className="text-[11.5px] tabular-nums text-faint">
+                  last used {Math.max(0, Math.round((Date.now() - g.lastUsedAt) / 1000))}s ago
+                </span>
+                {g.revoked ? (
+                  <span className="ml-auto text-[12px] font-medium text-red">revoked</span>
+                ) : (
+                  <Btn
+                    className="ml-auto"
+                    onClick={() => void mcpAction({ action: "revoke", grantId: g.id })}
+                  >
+                    Revoke access
+                  </Btn>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <p className="text-[11.5px] leading-relaxed text-faint">
+          Scope: AI clients are linked to your bridge token&apos;s namespace - they only ever see
+          your sessions. Privileged operations (running Lua, mutating game state) are not part of
+          the MCP integration. Revoke access at any time; live connections die immediately.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
   const [data, setData] = useState<StateData | null>(null);
@@ -819,6 +1096,13 @@ Start now: connect, fetch the brief, list my sessions and tell me what you see.`
             </Panel>
           </div>
         </div>
+
+        <McpPanel
+          token={token}
+          bridgeUrl={bridgeUrl}
+          mcp={data?.mcp ?? null}
+          onRefresh={() => void refresh()}
+        />
       </main>
 
       <footer className="mt-auto border-t border-line bg-surface">
