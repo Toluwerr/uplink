@@ -37,7 +37,7 @@ are pushed via the GitHub API (see "sync" below).
   ping, tools/list, tools/call (meta tools + registry tools via
   `store.enqueueForOwner`), 25s deadline, abort-signal cancellation.
 - `src/lib/mcp/sessions.ts` — live transport registry (dashboard
-disconnect/revoke), cancel-closer plumbing.
+  disconnect/revoke), cancel-closer plumbing.
 - `src/app/mcp/route.ts` — POST/GET/DELETE Streamable HTTP endpoint
   (official SDK Web-standard transport, JSON responses), 401 +
   WWW-Authenticate, origin allowlist, 256 KiB cap, CORS preflight.

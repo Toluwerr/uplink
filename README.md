@@ -122,7 +122,7 @@ ChatGPT connectivity is documented but was not verifiable from the sandbox.
 ## Key constants (`src/lib/linkConfig.ts`)
 
 | Constant | Value | Meaning |
-| --- | --- |
+| --- | --- | --- |
 | `ONLINE_SEC` | 10 | session shows Live when seen within 10s |
 | `ENQUEUE_WINDOW_SEC` | 60 | drop-bug fix: tool enqueue allowed if seen within 60s |
 | `AGENT_TTL_MS` | 120000 | agent presence expiry |
