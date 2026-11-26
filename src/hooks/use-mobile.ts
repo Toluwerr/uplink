@@ -11,8 +11,12 @@ export function useIsMobile() {
       setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
     }
     mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener("change", onChange)
+    // defer the initial sync so the effect body does not call setState directly
+    const t = window.setTimeout(onChange, 0)
+    return () => {
+      window.clearTimeout(t)
+      mql.removeEventListener("change", onChange)
+    }
   }, [])
 
   return !!isMobile
