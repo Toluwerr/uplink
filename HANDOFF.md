@@ -1,15 +1,21 @@
-# Current handoff
+# Uplink 3.1 handoff
 
-The latest implementation is Uplink 3, a standard Next.js app with a new black/charcoal interface and a new JSON agent protocol.
+This change updates code in `Toluwerr/uplink` only. The other agent owns compilation, hosting and deployment. Do not deploy a Site or change its audience as part of this handoff. Commit messages remain exactly `Commit`.
 
-The old UI, in-page branding, command editor, history page, 28-tool catalog, named tool handlers, and paused MCP drafts are removed. The tab favicon remains unchanged. This is not an MCP implementation and does not create a ChatGPT plugin.
+The existing JSON HTTP bridge now invokes 289 real executor-tool implementations across 22 categories. It remains a bridge; no MCP server, SDK transport, ChatGPT plugin, new dashboard or tool browser was added. Existing raw `run`, `batch`, `observe`, `result` and cancellation flows remain supported.
 
-The agent starts from one private `/api/bridge?t=...` link. The bridge exposes session discovery, structured context, general Luau evaluations, independent batches, idempotent retries, bounded waits, result handles, cancellation, stable instance references, instance watches, and explicit recovery instructions. Read `lib/protocol.ts` or the live `/.well-known/agent-bridge` for the wire reference.
+Start with `docs/EXECUTOR_RESEARCH.md`, `docs/EXECUTOR_TOOLS.md`, `lib/protocol.ts`, and `lib/executor/engine.ts`. Tool implementation source and attribution are pinned and recorded there. `POST /api/bridge` accepts `tools` for discovery/schema lookup and `tool` for execution. Tool calls return `tool_` handles recovered through the existing `result` and `cancel` actions. Named calls require an `agentId` from `hello` and a fresh runtime advertising `toolRuntime`.
 
-The client runtime was rewritten for this protocol. Deploying the web code requires running a fresh client snippet; old `/api/link/*` clients will not connect. `public/client.lua` and `Toluwerr/Scripts-/GameLink.lua` contain the same runtime. Legacy `GameLinkBase` and `GameLinkToken` globals are accepted only as configuration aliases; the old transport is not retained.
+Deploying agent steps:
 
-Use Node 22.13+, a strong `UPLINK_ADMIN_PASSWORD`, and persistent `UPLINK_DB_PATH` storage. No live keys, database, or password are committed. Existing workspace tokens persist when the same SQLite database is retained; previous request tables remain unused rather than being destructively removed.
+1. Use Node 22.13+, run `npm ci`, `npm run typecheck`, `npm test`, then the production build. This change did not run the site build or deploy.
+2. Keep the existing SQLite file and credentials. New tables are additive; do not drop or replace existing tables. Tool roots, playbooks, selections and traces are workspace-scoped.
+3. Run a fresh `public/client.lua` snippet on every Roblox target after deployment. No copy in another repository was updated. The old runtime can still accept raw evaluations but named tools require the upgrade.
+4. Live-test the target executor: capabilities, inspection, a small reversible write, nested `script`, VM reset, cancellation, restart epochs, and any spy/actor APIs actually available. Local tests are not live Roblox validation.
+5. For Windows window listing/screenshots, run the optional Node relay on the Roblox computer, with `UPLINK_URL`, `UPLINK_TOKEN`, and `UPLINK_CLIENT_ID` in its environment. See README. Otherwise those two tools return `NATIVE_HOST_REQUIRED` explicitly.
 
-The user wants concise UI copy, no decorative presence dots, no tool browser, no workspace/editor, no history page, and no in-page Uplink logo or wordmark. Follow the black/charcoal palette and system typography in `app/globals.css`.
+Tool work has deadlines, separate normal/nested/host execution lanes, input-aware retry keys and result leases. A stopped worker is detected by its expired heartbeat within about 30 seconds; interrupted tool work is never automatically replayed. Already applied effects remain possible. Multiple HTTP worker processes may share the same SQLite storage; each active worker maintains its own heartbeat. Do not move this background orchestration onto a request-frozen serverless runtime without a durable worker.
 
-Commit messages must be exactly `Commit`. Do not claim live Roblox validation or external agent reachability from local protocol tests. The earlier `chatgpt.site` endpoint reportedly blocked another agent's network at Cloudflare's edge; no firewall rule was changed by this work.
+Persistent VMs are scoped by agentId plus optional `arguments.agent`. A VM allows one evaluation at a time and returns VM_BUSY on contention. Up to 32 scopes are retained per client runtime. A VM reset clears that scope's globals, not game state. Client `autoReconnect` defaults false, so teleport autoexecution requires explicit runtime configuration.
+
+The user wants concise UI copy, no decorative presence dots, no tool browser/editor/history page, and no in-page Uplink logo/wordmark. The dashboard and CSS were left unchanged.

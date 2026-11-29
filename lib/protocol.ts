@@ -8,10 +8,37 @@ export const discovery = {
     dashboard: "Signed dashboard cookie",
   },
   request: {
-    action: "hello | observe | run | batch | result | cancel | goodbye",
+    action:
+      "hello | observe | tools | tool | run | batch | result | cancel | goodbye",
     requestId: "Optional correlation identifier. Echoed in every response.",
   },
   actions: {
+    tools: {
+      body: {
+        action: "tools",
+        query: "Optional keyword",
+        category: "Optional exact category",
+        cursor: 0,
+        limit: 50,
+        schemas: false,
+      },
+      returns:
+        "Paginated implemented executor tools, categories, capability requirements, availability, and nextCursor. Pass name instead to retrieve one complete JSON input schema. Two native Windows desktop tools require a separate host relay and are explicitly unavailable.",
+    },
+    tool: {
+      body: {
+        action: "tool",
+        agentId: "From hello",
+        clientId: "Optional target override",
+        name: "get-players",
+        arguments: {},
+        idempotencyKey: "unique-key-for-this-tool-call",
+        waitMs: 20000,
+        timeoutMs: 180000,
+      },
+      returns:
+        "A tool_ result handle. Use result or cancel with that id. Completed result is {data, summary?, isError}; runtime errors and unsupported APIs produce failed results. Selecting a client is per-agent and account-sticky. Calls to script provide the mcp scripting table through the HTTP bridge; Uplink is not an MCP server.",
+    },
     hello: {
       body: {
         action: "hello",
@@ -82,6 +109,8 @@ export const discovery = {
   },
   runtime: {
     language: "Luau",
+    tools:
+      "Named tools require a fresh 3.1 runtime. script provides mcp.call(name,args), camelCase methods, mcp.all/parallel, mcp.defer, and mcp.help. Persistent VMs are scoped by agentId and optional agent label. Nested RPCs have a separate execution lane, a pinned client, and a per-script call budget.",
     context:
       "Each evaluation receives ctx. Use return for results. Console output and return values are captured separately.",
     primitives: {
@@ -113,6 +142,12 @@ export const discovery = {
     IDEMPOTENCY_CONFLICT:
       "The key was reused for different code or a different client. Correct the request or choose a new key.",
     PENDING: "Read result with the same id; do not submit the code again.",
+    RUNTIME_UPGRADE_REQUIRED:
+      "Run the updated public/client.lua snippet. Existing raw run calls remain compatible.",
+    NATIVE_HOST_REQUIRED:
+      "This operation needs a native Windows relay on the Roblox computer; the HTTP host cannot access that desktop.",
+    SERVER_RESTARTED:
+      "The interrupted tool was not replayed. Inspect applied effects before issuing a new key.",
     AUTH_REQUIRED:
       "Use the private connection token. A 403 HTML firewall page is a hosting/network failure, not a JSON protocol response.",
   },

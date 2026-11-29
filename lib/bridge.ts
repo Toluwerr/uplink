@@ -11,16 +11,15 @@ const parse = (s: any, f: any = {}) => {
   }
 };
 const terminal = new Set(["completed", "failed", "cancelled", "expired"]);
-export class BridgeError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public status = 400,
-    public extra: Record<string, any> = {},
-  ) {
-    super(message);
-  }
-}
+import { BridgeError } from "./errors";
+export { BridgeError } from "./errors";
+import {
+  toolDiscovery,
+  submitTool,
+  toolResult,
+  cancelTool,
+  runtimeTool,
+} from "./executor/engine";
 export function json(data: unknown, status = 200) {
   return Response.json(data, {
     status,
@@ -33,7 +32,10 @@ export function json(data: unknown, status = 200) {
 }
 export async function readBody(req: Request) {
   const raw = await req.text();
-  if (Buffer.byteLength(raw) > 512000)
+  if (
+    Buffer.byteLength(raw) >
+    (new URL(req.url).pathname === "/api/client" ? 4200000 : 512000)
+  )
     throw new BridgeError(
       "PAYLOAD_TOO_LARGE",
       "Keep the request below 512 KB.",
@@ -129,6 +131,7 @@ async function event(w: string, c: string | null, kind: string, data: any) {
     .run();
 }
 async function expire(w: string) {
+  await db.prepare("DELETE FROM bridge_script_tokens WHERE parent NOT IN (SELECT id FROM bridge_tool_calls WHERE state='running')").run();
   await db
     .prepare(
       "UPDATE bridge_requests SET state='expired',finished=?,result=? WHERE workspace=? AND state IN ('queued','running','cancel_requested') AND deadline<?",
@@ -141,6 +144,15 @@ async function expire(w: string) {
       w,
       now(),
     )
+    .run();
+  await db
+    .prepare(
+      "DELETE FROM bridge_eval_options WHERE request_id NOT IN (SELECT id FROM bridge_requests)",
+    )
+    .run();
+  await db
+    .prepare("DELETE FROM bridge_tool_calls WHERE workspace=? AND finished<?")
+    .bind(w, now() - 86400000)
     .run();
   await db
     .prepare("DELETE FROM bridge_requests WHERE workspace=? AND finished<?")
@@ -159,7 +171,10 @@ function clientView(c: any) {
     name: c.name,
     info: parse(c.info),
     context: parse(c.context),
-    capabilities: parse(c.capabilities),
+    capabilities: {
+      ...parse(c.capabilities),
+      nativeHost: !!c.native_host_seen && now() - c.native_host_seen < 20000,
+    },
     created: c.created,
     seen: c.seen,
     disabled: !!c.disabled,
@@ -184,7 +199,7 @@ export async function dashboard(w: string) {
   const [cs, as, rs, es] = await Promise.all([
     db
       .prepare(
-        "SELECT * FROM bridge_clients WHERE workspace=? ORDER BY seen DESC LIMIT 100",
+        "SELECT c.*,h.seen AS native_host_seen FROM bridge_clients c LEFT JOIN bridge_native_hosts h ON h.workspace=c.workspace AND h.client_id=c.id AND h.epoch=c.epoch WHERE c.workspace=? ORDER BY c.seen DESC LIMIT 100",
       )
       .bind(w)
       .all<any>(),
@@ -327,9 +342,14 @@ async function waitFor(w: string, id: string, ms: number, signal: AbortSignal) {
       : { action: "result", id, waitMs: 20000 },
   };
 }
-async function enqueue(w: string, b: any) {
-  const code = string(b.code, "code", 100000);
-  if (Buffer.byteLength(code) > 100000)
+async function enqueue(
+  w: string,
+  b: any,
+  internal?: { toolId: string; options: any; nested: boolean },
+) {
+  const maxCode = internal ? 3000000 : 100000;
+  const code = string(b.code, "code", maxCode);
+  if (Buffer.byteLength(code) > maxCode)
     throw new BridgeError("INVALID_ARGUMENT", "Code must fit within 100 KB.");
   const key =
     b.idempotencyKey === undefined
@@ -337,7 +357,11 @@ async function enqueue(w: string, b: any) {
       : string(b.idempotencyKey, "idempotencyKey", 180);
   const fingerprintFor = (id: string) =>
     createHash("sha256")
-      .update(JSON.stringify([id, code]))
+      .update(
+        JSON.stringify(
+          internal ? [id, code, internal.options, internal.nested] : [id, code],
+        ),
+      )
       .digest("hex");
   if (key) {
     const old = await db
@@ -370,9 +394,25 @@ async function enqueue(w: string, b: any) {
   const id = crypto.randomUUID();
   const created = now();
   const deadline = created + number(b.timeoutMs, 60000, 1000, 300000);
+  if (internal)
+    await db
+      .prepare(
+        "INSERT INTO bridge_eval_options(request_id,tool_id,lane,options) VALUES(?,?,?,?)",
+      )
+      .bind(
+        id,
+        internal.toolId,
+        internal.options.nativeHost
+          ? "host"
+          : internal.nested
+            ? "nested"
+            : "normal",
+        JSON.stringify(internal.options),
+      )
+      .run();
   await db
     .prepare(
-      "INSERT OR IGNORE INTO bridge_requests (id,workspace,client_id,epoch,agent_id,label,code,state,request_key,fingerprint,created,deadline) SELECT ?,?,?,?,?,?,?,'queued',?,?,?,? WHERE (SELECT count(*) FROM bridge_requests WHERE workspace=? AND client_id=? AND state IN ('queued','running','cancel_requested'))<16",
+      "INSERT OR IGNORE INTO bridge_requests (id,workspace,client_id,epoch,agent_id,label,code,state,request_key,fingerprint,created,deadline) SELECT ?,?,?,?,?,?,?,'queued',?,?,?,? WHERE (SELECT count(*) FROM bridge_requests r LEFT JOIN bridge_eval_options o ON o.request_id=r.id WHERE r.workspace=? AND r.client_id=? AND r.state IN ('queued','running','cancel_requested') AND coalesce(o.lane,'normal')=?)<16",
     )
     .bind(
       id,
@@ -388,6 +428,11 @@ async function enqueue(w: string, b: any) {
       deadline,
       w,
       c.id,
+      internal?.options.nativeHost
+        ? "host"
+        : internal?.nested
+          ? "nested"
+          : "normal",
     )
     .run();
   const row = await db
@@ -418,6 +463,7 @@ async function enqueue(w: string, b: any) {
       : { action: "result", id: row.id, waitMs: 20000 },
   };
 }
+const toolTransport = { enqueue, getRun, cancel };
 async function agentRequest(req: Request, w: any, b: any) {
   if (b.agentId) {
     const a = await db
@@ -435,6 +481,10 @@ async function agentRequest(req: Request, w: any, b: any) {
   }
   await expire(w.id);
   switch (b.action) {
+    case "tools":
+      return toolDiscovery(b);
+    case "tool":
+      return submitTool(w.id, b, toolTransport);
     case "hello": {
       const id = crypto.randomUUID();
       await db
@@ -537,8 +587,17 @@ async function agentRequest(req: Request, w: any, b: any) {
       return { results };
     }
     case "result":
+      if (typeof b.id === "string" && b.id.startsWith("tool_"))
+        return toolResult(
+          w.id,
+          b.id,
+          number(b.waitMs, 0, 0, 20000),
+          req.signal,
+        );
       return waitFor(w.id, b.id, number(b.waitMs, 0, 0, 20000), req.signal);
     case "cancel":
+      if (typeof b.id === "string" && b.id.startsWith("tool_"))
+        return cancelTool(w.id, b.id);
       return cancel(w.id, b.id);
     case "goodbye":
       string(b.agentId, "agentId");
@@ -575,6 +634,42 @@ async function clientRequest(w: any, b: any) {
       "Run a new client setup snippet to reconnect.",
       403,
     );
+  if (b.action === "host-register") {
+    if (!existing || now() - existing.seen >= 20000)
+      throw new BridgeError(
+        "NO_CLIENT",
+        "Connect the executor runtime before linking its native host",
+        409,
+      );
+    const hostId = crypto.randomUUID();
+    await db
+      .prepare(
+        "INSERT INTO bridge_native_hosts(workspace,client_id,epoch,host_id,seen) VALUES(?,?,?,?,?) ON CONFLICT(workspace,client_id) DO UPDATE SET epoch=excluded.epoch,host_id=excluded.host_id,seen=excluded.seen",
+      )
+      .bind(w.id, id, existing.epoch, hostId, now())
+      .run();
+    return { hostId, epoch: existing.epoch, clientId: id };
+  }
+  if (b.action === "host-poll" || b.action === "host-result") {
+    const host = await db
+      .prepare(
+        "SELECT * FROM bridge_native_hosts WHERE workspace=? AND client_id=? AND epoch=? AND host_id=?",
+      )
+      .bind(w.id, id, epoch, b.hostId ?? "")
+      .first<any>();
+    if (!host)
+      throw new BridgeError(
+        "HOST_REGISTER_REQUIRED",
+        "Register this native host for the current client epoch",
+        409,
+      );
+    await db
+      .prepare(
+        "UPDATE bridge_native_hosts SET seen=? WHERE workspace=? AND client_id=? AND host_id=?",
+      )
+      .bind(now(), w.id, id, b.hostId)
+      .run();
+  }
   if (b.action === "register") {
     if (
       !b.info ||
@@ -625,6 +720,9 @@ async function clientRequest(w: any, b: any) {
       "Register the current client runtime first.",
       409,
     );
+  if (b.action === "tool") return runtimeTool(w.id, b, toolTransport);
+  if (b.action === "tool-result")
+    return toolResult(w.id, string(b.id, "id"), number(b.waitMs, 0, 0, 20000));
   if (b.action === "disconnect") {
     await db
       .prepare(
@@ -646,19 +744,20 @@ async function clientRequest(w: any, b: any) {
       .run();
     return { state: "disconnected" };
   }
-  if (b.action === "poll") {
+  if (b.action === "poll" || b.action === "host-poll") {
     await expire(w.id);
     const context =
       b.context && typeof b.context === "object"
         ? JSON.stringify(b.context)
         : existing.context;
-    await db
-      .prepare(
-        "UPDATE bridge_clients SET seen=?,context=? WHERE id=? AND workspace=? AND epoch=?",
-      )
-      .bind(now(), context, id, w.id, epoch)
-      .run();
-    if (Array.isArray(b.events) && b.events.length)
+    if (b.action !== "host-poll")
+      await db
+        .prepare(
+          "UPDATE bridge_clients SET seen=?,context=? WHERE id=? AND workspace=? AND epoch=?",
+        )
+        .bind(now(), context, id, w.id, epoch)
+        .run();
+    if (b.action !== "host-poll" && Array.isArray(b.events) && b.events.length)
       await db.batch(
         b.events
           .slice(0, 60)
@@ -683,17 +782,48 @@ async function clientRequest(w: any, b: any) {
       .bind(w.id, id, epoch)
       .all<any>();
     const jobs = [];
-    const capacity = number(b.capacity, 2, 0, 2);
-    for (let i = 0; i < capacity; i++) {
-      const lease = crypto.randomUUID();
-      const r = await db
-        .prepare(
-          "UPDATE bridge_requests SET state='running',lease=?,started=? WHERE id=(SELECT id FROM bridge_requests WHERE workspace=? AND client_id=? AND epoch=? AND state='queued' AND deadline>? ORDER BY created LIMIT 1) AND state='queued' AND (SELECT count(*) FROM bridge_requests WHERE workspace=? AND client_id=? AND epoch=? AND state IN ('running','cancel_requested'))<2 RETURNING id,code,lease,deadline",
-        )
-        .bind(lease, now(), w.id, id, epoch, now(), w.id, id, epoch)
-        .first<any>();
-      if (!r) break;
-      jobs.push(r);
+    const normalCapacity = number(b.capacity, 2, 0, 2);
+    const nestedCapacity = number(b.nestedCapacity, 0, 0, 2);
+    for (const [lane, capacity] of (b.action === "host-poll"
+      ? [["host", 1]]
+      : [
+          ["normal", normalCapacity],
+          ["nested", nestedCapacity],
+        ]) as [string, number][]) {
+      for (let i = 0; i < capacity; i++) {
+        const lease = crypto.randomUUID();
+        const r = await db
+          .prepare(
+            "UPDATE bridge_requests SET state='running',lease=?,started=? WHERE id=(SELECT r.id FROM bridge_requests r LEFT JOIN bridge_eval_options o ON o.request_id=r.id WHERE r.workspace=? AND r.client_id=? AND r.epoch=? AND r.state='queued' AND r.deadline>? AND coalesce(o.lane,'normal')=? ORDER BY r.created LIMIT 1) AND state='queued' AND (SELECT count(*) FROM bridge_requests r LEFT JOIN bridge_eval_options o ON o.request_id=r.id WHERE r.workspace=? AND r.client_id=? AND r.epoch=? AND r.state IN ('running','cancel_requested') AND coalesce(o.lane,'normal')=?)<2 RETURNING id,code,lease,deadline",
+          )
+          .bind(
+            lease,
+            now(),
+            w.id,
+            id,
+            epoch,
+            now(),
+            lane,
+            w.id,
+            id,
+            epoch,
+            lane,
+          )
+          .first<any>();
+        if (!r) break;
+        const options = await db
+          .prepare(
+            "SELECT options,lane FROM bridge_eval_options WHERE request_id=?",
+          )
+          .bind(r.id)
+          .first<any>();
+        jobs.push({
+          ...r,
+          ...(options
+            ? { options: parse(options.options), lane: options.lane }
+            : {}),
+        });
+      }
     }
     return {
       requests: jobs,
@@ -701,7 +831,7 @@ async function clientRequest(w: any, b: any) {
       intervalMs: jobs.length ? 500 : 1000,
     };
   }
-  if (b.action === "result") {
+  if (b.action === "result" || b.action === "host-result") {
     string(b.id, "id");
     string(b.lease, "lease");
     if (b.state !== "cancelled" && typeof b.ok !== "boolean")
@@ -752,7 +882,7 @@ export async function handle(req: Request) {
   let correlation = requestId;
   try {
     if (path === "/api/health")
-      return json({ ok: true, protocol: PROTOCOL, version: "3.0.0" });
+      return json({ ok: true, protocol: PROTOCOL, version: "3.1.0" });
     if (path === "/.well-known/agent-bridge") return json(discovery);
     if (req.method !== "GET" && req.method !== "POST")
       throw new BridgeError("METHOD_NOT_ALLOWED", "Use GET or POST.", 405);

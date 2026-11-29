@@ -8,6 +8,7 @@ local base = config.url:gsub("/+$", "")
 assert(base:match("^https?://[^/%s]+$"), "Invalid bridge address")
 local requestHttp = request or http_request or (syn and syn.request)
 assert(type(requestHttp) == "function", "This executor does not support HTTP requests")
+assert(type(loadstring) == "function" and type(setfenv) == "function", "This executor requires loadstring and setfenv for evaluations")
 local Http = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
@@ -18,6 +19,7 @@ local epoch = Http:GenerateGUID(false)
 local alive = true
 local registered = false
 local running = {}
+local virtualMachines = {}
 local connections = {}
 local watches = {}
 local pending = {}
@@ -35,13 +37,16 @@ local function path(instance)
     while instance and instance ~= game do table.insert(out, 1, instance.Name) instance = instance.Parent end
     return out
 end
-local function pack(value, depth, seen)
+local function pack(value, depth, seen, budget)
     depth = depth or 0
     seen = seen or {}
-    if depth > 6 then return {truncated = true, reason = "depth"} end
+    budget = budget or {nodes = 0, strings = 0}
+    budget.nodes = budget.nodes + 1
+    if budget.nodes > 30000 then return {truncated = true, reason = "nodes"} end
+    if depth > 14 then return {truncated = true, reason = "depth"} end
     local kind = typeof(value)
     if kind == "nil" then return {['$type'] = "nil"} end
-    if kind == "string" then if #value > 12000 then return {truncated = true, text = value:sub(1, 12000)} end return value end
+    if kind == "string" then budget.strings = budget.strings + #value if #value > 1800000 or budget.strings > 3000000 then return {truncated = true, reason = "strings", bytes = #value, text = value:sub(1, 2000)} end return value end
     if kind == "boolean" then return value end
     if kind == "number" then return value == value and math.abs(value) < math.huge and value or tostring(value) end
     if kind == "Instance" then return {['$type'] = "Instance", ref = ref(value), path = path(value), class = value.ClassName, name = value.Name} end
@@ -56,8 +61,8 @@ local function pack(value, depth, seen)
     local array = length > 0
     for key in pairs(value) do count = count + 1 if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > length then array = false end end
     local out = {}
-    if array and count == length then for i = 1, math.min(length, 100) do out[i] = pack(value[i], depth + 1, seen) end if length > 100 then out[#out + 1] = {truncated = true, remaining = length - 100} end
-    else count = 0 for key, item in pairs(value) do count = count + 1 if count > 100 then out._truncated = true break end out[tostring(key)] = pack(item, depth + 1, seen) end end
+    if array and count == length then for i = 1, math.min(length, 5000) do out[i] = pack(value[i], depth + 1, seen, budget) end if length > 5000 then out[#out + 1] = {truncated = true, remaining = length - 5000} end
+    else count = 0 for key, item in pairs(value) do count = count + 1 if count > 5000 then out._truncated = true break end out[tostring(key)] = pack(item, depth + 1, seen, budget) end end
     seen[value] = nil
     return out
 end
@@ -75,8 +80,8 @@ local function send(body)
     local success, response = pcall(requestHttp, {Url = base .. "/api/client", Method = "POST", Headers = {["Content-Type"] = "application/json", ["Authorization"] = "Bearer " .. config.token}, Body = payload})
     if not success or type(response) ~= "table" then return nil, 0 end
     local decoded, value = pcall(Http.JSONDecode, Http, response.Body or "")
-    if decoded and value.ok then return value.data, response.StatusCode end
-    return nil, response.StatusCode
+    if decoded and type(value) == "table" and value.ok then return value.data, response.StatusCode end
+    return nil, response.StatusCode, type(value) == "table" and value.error
 end
 local function resolve(input)
     if typeof(input) == "Instance" then return input end
@@ -138,8 +143,88 @@ local function postResult(job, ok, result, state)
     local body = {action = "result", clientId = clientId, epoch = epoch, id = job.id, lease = job.lease, ok = ok, result = result, state = state}
     local success, encoded = pcall(Http.JSONEncode, Http, body)
     if not success then body.result = {error = "The result could not be serialized"} body.ok = false
-    elseif #encoded > 350000 then body.result = {truncated = true, preview = encoded:sub(1, 120000)} end
+    elseif #encoded > 4000000 then body.result = {truncated = true, preview = encoded:sub(1, 120000)} end
     for attempt = 1, 3 do local value = send(body) if value then return end task.wait(attempt) end
+end
+local function scripting(job, state)
+    local sequence = 0
+    local function call(name, arguments)
+        assert(type(name) == "string", "Tool name must be a string")
+        sequence = sequence + 1
+        local key = tostring(sequence)
+        local body = {action = "tool", clientId = clientId, epoch = epoch, parentRequest = job.id, lease = job.lease, scriptToken = job.options.scriptToken, name = name, arguments = arguments or {}, idempotencyKey = key, waitMs = 0}
+        local value, status, failure
+        for attempt = 1, 3 do
+            assert(not state.cancelled and alive, "Request cancelled")
+            value, status, failure = send(body)
+            if value or (status >= 400 and status < 500) then break end
+            task.wait(.1 * attempt)
+        end
+        assert(value, failure and failure.message or ("Tool request failed: HTTP " .. tostring(status)))
+        while value.pending do
+            assert(not state.cancelled and alive, "Request cancelled")
+            assert(DateTime.now().UnixTimestampMillis < job.deadline, "Script deadline elapsed")
+            task.wait(.08)
+            local nextValue, nextStatus, nextFailure = send({action = "tool-result", clientId = clientId, epoch = epoch, id = value.id, waitMs = 0})
+            if nextValue then value = nextValue
+            elseif nextStatus >= 400 and nextStatus < 500 then error(nextFailure and nextFailure.message or "Tool result unavailable", 0) end
+        end
+        local result = value.result or {}
+        if result.isError then
+            local detail = result.data and result.data.error
+            error(type(detail) == "table" and (detail.message or Http:JSONEncode(detail)) or tostring(detail or "Tool failed"), 0)
+        end
+        return result.data
+    end
+    local function parallel(spec)
+        assert(type(spec) == "table", "Use a table of calls or functions")
+        local entries = {}
+        for key, value in pairs(spec) do entries[#entries + 1] = {key = key, value = value} end
+        assert(#entries <= 16, "At most 16 parallel calls are allowed")
+        local cursor, remaining = 0, #entries
+        local values, errors = {}, {}
+        for _ = 1, math.min(4, #entries) do
+            task.spawn(function()
+                while true do
+                    cursor = cursor + 1
+                    local entry = entries[cursor]
+                    if not entry then break end
+                    local ok, value = pcall(function()
+                        local item = entry.value
+                        if type(item) == "function" then return item() end
+                        if type(item) == "string" then return call(item, {}) end
+                        assert(type(item) == "table", "Use a tool name, {name, arguments}, or function")
+                        return call(item.name or item[1], item.arguments or item[2] or {})
+                    end)
+                    if ok then values[entry.key] = value else errors[entry.key] = tostring(value) end
+                    remaining = remaining - 1
+                end
+            end)
+        end
+        while remaining > 0 do assert(not state.cancelled and alive, "Request cancelled") task.wait(.02) end
+        if next(errors) then error("Parallel tool failure: " .. Http:JSONEncode(errors), 0) end
+        return values
+    end
+    return setmetatable({call = call, all = parallel, parallel = parallel,
+        defer = function(name, arguments) return function() return call(name, arguments) end end,
+        help = function(name) return call("tool-schema", name and {name = name} or {}) end},
+        {__index = function(_, name) return function(arguments) return call(name:gsub("%u", function(c) return "-" .. c:lower() end), arguments) end end})
+end
+local function capabilities()
+    local out = {evaluate = true, cancellation = type(task.cancel) == "function", watches = true, toolRuntime = true, persistentVm = true, nestedTools = true}
+    local environment = getfenv(0)
+    for _, name in ipairs({"loadstring", "setfenv", "getfenv", "decompile", "getgc", "getreg", "getrenv", "getsenv", "getscripts", "getloadedmodules", "getscriptclosure", "getscriptbytecode", "getnilinstances", "getinstances", "hookfunction", "hookmetamethod", "restorefunction", "clonefunction", "newcclosure", "getrawmetatable", "setrawmetatable", "getnamecallmethod", "setreadonly", "isreadonly", "getconnections", "firesignal", "getcallbackvalue", "fireclickdetector", "fireproximityprompt", "firetouchinterest", "readfile", "writefile", "appendfile", "listfiles", "isfile", "isfolder", "makefolder", "delfile", "delfolder", "loadfile", "getcustomasset", "getactors", "getactorstates", "getluastate", "run_on_actor", "create_comm_channel", "getthreadidentity", "setthreadidentity", "mouse1click", "keypress", "setclipboard"}) do
+        out[name] = type(environment[name] or G[name]) == "function"
+    end
+    for _, name in ipairs({"Drawing", "crypt", "WebSocket", "raknet", "debug"}) do
+        local object = environment[name] or G[name]
+        out[name] = type(object) == "table"
+        if type(object) == "table" then for key, value in pairs(object) do if type(value) == "function" then out[name .. "." .. tostring(key)] = true end end end
+    end
+    out.request = type(requestHttp) == "function"
+    out.source = out.decompile
+    out.teleport = type(queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)) == "function"
+    return out
 end
 local function execute(job)
     if running[job.id] then return end
@@ -147,6 +232,7 @@ local function execute(job)
     running[job.id] = state
     state.thread = task.spawn(function()
         local logs = {}
+        local vmScope
         local ctx = {resolve = resolve, describe = describe, snapshot = snapshot, watch = watch, unwatch = unwatch, emit = function(value) emit("context", value) end}
         ctx.checkpoint = function() assert(not state.cancelled and alive, "Request cancelled") assert(DateTime.now().UnixTimestampMillis < job.deadline, "Request deadline elapsed") end
         ctx.sleep = function(seconds) local untilTime = os.clock() + math.clamp(tonumber(seconds) or 0, 0, 300) repeat ctx.checkpoint() task.wait(math.min(.1, math.max(0, untilTime - os.clock()))) until os.clock() >= untilTime end
@@ -159,7 +245,43 @@ local function execute(job)
         local beginning = os.clock()
         local ok, value
         if chunk then
-            local environment = setmetatable({print = function(...) log("print", ...) end, warn = function(...) log("warn", ...) end}, {__index = getfenv(0)})
+            local options = job.options or {}
+            local environment = setmetatable({}, {__index = getfenv(0)})
+            if options.env == "vm" or options.env == "vm-reset" then
+                vmScope = options.vmScope or "default"
+                local vm = virtualMachines[vmScope]
+                if vm and vm.busy then
+                    postResult(job, false, {error = "VM_BUSY: another evaluation owns this agent VM"}) running[job.id] = nil return
+                end
+                if options.env == "vm-reset" then virtualMachines[vmScope] = nil vm = nil end
+                if not vm then
+                    local count = 0 for _ in pairs(virtualMachines) do count = count + 1 end
+                    if count >= 32 then
+                        postResult(job, false, {error = "VM_LIMIT: reset an unused agent VM"}) running[job.id] = nil return
+                    end
+                    vm = {environment = environment} virtualMachines[vmScope] = vm
+                end
+                environment = vm.environment vm.busy = job.id
+                state.vmScope = vmScope
+            end
+            environment.print = function(...) log("print", ...) end
+            environment.warn = function(...) log("warn", ...) end
+            environment.mcp = options.scriptToken and scripting(job, state) or nil
+            local setIdentity = setthreadidentity or setidentity or (syn and syn.set_thread_identity)
+            local getIdentity = getthreadidentity or getidentity or (syn and syn.get_thread_identity)
+            local oldIdentity
+            if options.threadContext ~= nil then
+                if type(setIdentity) ~= "function" then
+                    if vmScope then virtualMachines[vmScope].busy = nil end
+                    postResult(job, false, {error = "setthreadidentity is unavailable"}) running[job.id] = nil return
+                end
+                if type(getIdentity) == "function" then pcall(function() oldIdentity = getIdentity() end) end
+                local changed, identityError = pcall(setIdentity, options.threadContext)
+                if not changed then
+                    if vmScope then virtualMachines[vmScope].busy = nil end
+                    postResult(job, false, {error = tostring(identityError)}) running[job.id] = nil return
+                end
+            end
             setfenv(chunk, environment)
             local compiled, fn = pcall(chunk)
             if compiled then
@@ -167,6 +289,8 @@ local function execute(job)
                 ok, value = pcall(function() returns = table.pack(fn(ctx)) return returns end)
                 if ok then local out = {} for i = 1, returns.n do out[i] = pack(returns[i]) end value = out end
             else ok, value = false, fn end
+            if oldIdentity then pcall(setIdentity, oldIdentity) end
+            if vmScope then virtualMachines[vmScope].busy = nil end
         else ok, value = false, syntaxError end
         if not state.cancelled then postResult(job, ok, ok and {values = value, output = logs, durationMs = math.floor((os.clock() - beginning) * 1000)} or {error = tostring(value), output = logs}, nil) end
         running[job.id] = nil
@@ -175,6 +299,7 @@ local function execute(job)
         if running[job.id] ~= state then return end
         state.cancelled = true
         pcall(task.cancel, state.thread)
+        if state.vmScope and virtualMachines[state.vmScope] then virtualMachines[state.vmScope].busy = nil end
         running[job.id] = nil
         postResult(job, false, {error = "Client request deadline elapsed; applied changes were not reversed"}, "cancelled")
     end)
@@ -192,8 +317,8 @@ track(Run.Heartbeat:Connect(function(dt) fpsDelta = fpsDelta * .9 + dt * .1 end)
 track(player.OnTeleport:Connect(function(status)
     if status ~= Enum.TeleportState.Started then return end
     local queue = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-    if type(queue) == "function" then
-        local code = 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
+    if config.autoReconnect == true and type(queue) == "function" then
+        local code = 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
         pcall(queue, code)
     end
 end))
@@ -203,20 +328,20 @@ task.spawn(function()
         if not registered then
             local name = game.Name
             pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name end)
-            local value, status = send({action = "register", clientId = clientId, epoch = epoch, name = player.DisplayName, info = {username = player.Name, userId = player.UserId, displayName = player.DisplayName, experience = name, placeId = game.PlaceId, jobId = game.JobId, executor = identifyexecutor and identifyexecutor() or "unknown", runtime = "3.0.0"}, capabilities = {evaluate = true, cancellation = type(task.cancel) == "function", watches = true, source = type(decompile) == "function", teleport = type(queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)) == "function"}})
+            local value, status = send({action = "register", clientId = clientId, epoch = epoch, name = player.DisplayName, info = {username = player.Name, userId = player.UserId, displayName = player.DisplayName, experience = name, placeId = game.PlaceId, jobId = game.JobId, executor = identifyexecutor and identifyexecutor() or "unknown", runtime = "3.1.0"}, capabilities = capabilities()})
             registered = value ~= nil
             if status == 401 or status == 403 then G.__UplinkStop() break end
         end
         local interval = 1000
         if registered then
-            local active = 0 for _ in pairs(running) do active = active + 1 end
+            local active, nested = 0, 0 for _, state in pairs(running) do if state.job.lane == "nested" then nested = nested + 1 else active = active + 1 end end
             local events = pending pending = {}
-            local value, status = send({action = "poll", clientId = clientId, epoch = epoch, context = snapshot(), events = events, capacity = math.max(0, 2 - active)})
+            local value, status = send({action = "poll", clientId = clientId, epoch = epoch, context = snapshot(), events = events, capacity = math.max(0, 2 - active), nestedCapacity = math.max(0, 2 - nested)})
             if value then
                 failures = 0 interval = value.intervalMs or 1000
                 for _, id in ipairs(value.cancel or {}) do
                     local state = running[id]
-                    if state then state.cancelled = true pcall(task.cancel, state.thread) postResult(state.job, false, {error = "Request cancelled; applied changes were not reversed"}, "cancelled") running[id] = nil end
+                    if state then state.cancelled = true pcall(task.cancel, state.thread) if state.vmScope and virtualMachines[state.vmScope] then virtualMachines[state.vmScope].busy = nil end postResult(state.job, false, {error = "Request cancelled; applied changes were not reversed"}, "cancelled") running[id] = nil end
                 end
                 for _, job in ipairs(value.requests or {}) do execute(job) end
             else
@@ -230,3 +355,4 @@ task.spawn(function()
     end
 end)
 return {protocol = "uplink/3", clientId = clientId, stop = G.__UplinkStop}
+
