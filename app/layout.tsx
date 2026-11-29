@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
 export const metadata: Metadata = {
-  title: "Uplink — Your session, connected",
-  description:
-    "A focused workspace for your Roblox clients, tools, and AI agents.",
+  title: "Uplink",
+  description: "Live Roblox sessions and agent connections.",
   icons: { icon: "/favicon.svg" },
 };
 export default function RootLayout({

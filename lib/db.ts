@@ -1,6 +1,6 @@
 import {mkdirSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
-import {schemaSql} from './db-schema';
+import {schemaSql} from './db-schema.mjs';
 type Driver={exec:(sql:string)=>unknown;prepare:(sql:string)=>{get:(...args:any[])=>any;all:(...args:any[])=>any[];run:(...args:any[])=>any}};
 let driver:Driver|undefined;
 let initializing:Promise<void>|undefined;
