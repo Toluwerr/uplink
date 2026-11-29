@@ -1,5 +1,5 @@
 import { database } from "./db";
-import { sessionOwner } from "./auth";
+import { sessionOwner, originAllowed, publicBaseUrl } from "./auth";
 import { tools, validateArgs, toolCode } from "./tools";
 const now = () => Date.now();
 const db = () => database;
@@ -57,12 +57,7 @@ async function workspace(req: Request) {
       "A valid workspace token or signed-in owner is required.",
       401,
     );
-  if (
-    req.method !== "GET" &&
-    !token &&
-    req.headers.get("origin") &&
-    req.headers.get("origin") !== url.origin
-  )
+  if (req.method !== "GET" && !token && !originAllowed(req))
     throw new ApiError("Cross-origin browser writes are not allowed.", 403);
   return row;
 }
@@ -484,7 +479,7 @@ export async function route(req: Request): Promise<Response> {
       name: "Uplink",
       version: "2.1.0",
       token: req.headers.get("x-link-token") || url.searchParams.get("t"),
-      baseUrl: url.origin,
+      baseUrl: publicBaseUrl(req),
       auth: "Send the workspace token as x-link-token, or as ?t= on each API request.",
       workflow: [
         "POST /api/agent/connect with {name,model}; preserve the returned id.",

@@ -60,3 +60,13 @@ There is no working `/mcp` endpoint, no generated validators, and no MCP plugin 
 - No decorative presence dots or unnecessary explanatory UI copy.
 - Lua source should have no comments.
 - The user wants an easy agent connection and is frustrated by wasted tokens. Verify connectivity before starting another large rewrite.
+
+## Deployment on chat.z.ai (2026-11-29)
+
+The site is deployed and verified on the chat.z.ai sandbox at `https://preview-chat-9f15d940-bc6b-4837-856b-a1be32fb29e7.space-z.ai`. The platform proxy (edge WAF to Caddy to the Next.js dev server) rewrites Host to an internal value and only preserves the public subdomain in a custom `abc` header, which broke the strict origin checks and the brief base URL. Three changes fixed this:
+
+- `lib/auth.ts` now exposes `trustedHosts`, `originAllowed`, and `publicBaseUrl`. Login and browser writes accept an Origin whose host matches the request host, `x-forwarded-host`, or the `abc`-derived `*.space-z.ai` host; cross-site origins are still rejected.
+- `lib/bridge.ts` uses `originAllowed` for browser writes and `publicBaseUrl` for the brief, so agents receive the public URL.
+- `next.config.ts` adds `allowedDevOrigins` for the preview domain.
+
+Verified through the public URL: `/api/health`, password login with browser Origin (200) and foreign Origin (403), bootstrap, agent brief with correct base URL, client registration, queued `execute-lua` delivery through `link/cmd`, result posting through `link/result`, command read-back, SSE stream, `/client.lua` download, and both pages in a real browser with no console errors. All 11 integration checks still pass. The admin password and session secret live only in the sandbox `.env`; the SQLite database was reset before handover.
