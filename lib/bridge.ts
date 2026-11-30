@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { database as db } from "./db";
 import { sessionOwner, originAllowed, publicBaseUrl } from "./auth";
 import { discovery, PROTOCOL } from "./protocol";
@@ -68,6 +68,45 @@ function number(v: any, fallback: number, min: number, max: number) {
     );
   return Math.floor(v);
 }
+const WORKSPACE_SECRET_FALLBACK =
+  "18b233689a93e42cc0d1214e8f38c2ed7de78828396b579b3f8f07d62ba0dba0";
+function workspaceSecret() {
+  return process.env.UPLINK_WORKSPACE_SECRET || WORKSPACE_SECRET_FALLBACK;
+}
+function workspaceToken(owner: string) {
+  return (
+    "up_" +
+    Buffer.from(owner, "utf8").toString("base64url") +
+    "." +
+    createHmac("sha256", workspaceSecret())
+      .update("uplink-workspace:" + owner)
+      .digest("hex")
+  );
+}
+function ownerFromToken(token: string): string | null {
+  if (typeof token !== "string" || !token.startsWith("up_")) return null;
+  const sep = token.indexOf(".", 3);
+  if (sep < 0) return null;
+  let owner: string;
+  try {
+    owner = Buffer.from(token.slice(3, sep), "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+  if (owner !== "owner" && !/^[a-z0-9_.-]{3,32}$/.test(owner)) return null;
+  const expected = createHmac("sha256", workspaceSecret())
+    .update("uplink-workspace:" + owner)
+    .digest();
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(token.slice(sep + 1), "hex");
+  } catch {
+    return null;
+  }
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+    ? owner
+    : null;
+}
 export async function ownerWorkspace(req: Request) {
   const owner = sessionOwner(req);
   if (!owner)
@@ -85,14 +124,7 @@ export async function ownerWorkspace(req: Request) {
       .prepare(
         "INSERT OR IGNORE INTO workspaces (id,owner,token,created_at) VALUES (?,?,?,?)",
       )
-      .bind(
-        crypto.randomUUID(),
-        owner,
-        "up_" +
-          crypto.randomUUID().replaceAll("-", "") +
-          crypto.randomUUID().replaceAll("-", ""),
-        now(),
-      )
+      .bind(crypto.randomUUID(), owner, workspaceToken(owner), now())
       .run();
     w = await db
       .prepare("SELECT * FROM workspaces WHERE owner=?")
@@ -108,10 +140,25 @@ async function authorize(req: Request) {
     req.headers.get("x-link-token") ||
     u.searchParams.get("t");
   if (token) {
-    const w = await db
+    let w = await db
       .prepare("SELECT * FROM workspaces WHERE token=?")
       .bind(token)
       .first<any>();
+    if (!w) {
+      const owner = ownerFromToken(token);
+      if (owner) {
+        await db
+          .prepare(
+            "INSERT OR IGNORE INTO workspaces (id,owner,token,created_at) VALUES (?,?,?,?)",
+          )
+          .bind(crypto.randomUUID(), owner, workspaceToken(owner), now())
+          .run();
+        w = await db
+          .prepare("SELECT * FROM workspaces WHERE token=?")
+          .bind(token)
+          .first<any>();
+      }
+    }
     if (!w)
       throw new BridgeError(
         "AUTH_REQUIRED",

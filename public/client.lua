@@ -6,6 +6,11 @@ if type(config) ~= "table" and type(G.GameLinkBase) == "string" then config = {u
 assert(type(config) == "table" and type(config.url) == "string" and type(config.token) == "string", "Copy a new client snippet from the dashboard")
 local base = config.url:gsub("/+$", "")
 assert(base:match("^https?://[^/%s]+$"), "Invalid bridge address")
+local function log(message)
+    pcall(function() print("[Uplink] " .. message) end)
+    if type(rconsoleprint) == "function" then pcall(rconsoleprint, "[Uplink] " .. message .. "\n") end
+end
+log("connecting to " .. base)
 local requestHttp = request or http_request or (syn and syn.request)
 assert(type(requestHttp) == "function", "This executor does not support HTTP requests")
 assert(type(loadstring) == "function" and type(setfenv) == "function", "This executor requires loadstring and setfenv for evaluations")
@@ -33,9 +38,32 @@ local function stableClientId()
     return "roblox-" .. tostring(player.UserId)
 end
 local clientId = config.clientId or stableClientId()
+local function bootstrap()
+    return 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
+end
+local function installAutoConnect()
+    if config.autoReconnect == false then return end
+    pcall(function()
+        if type(writefile) ~= "function" or type(isfolder) ~= "function" or type(makefolder) ~= "function" then return end
+        if not isfolder("autoexec") then pcall(makefolder, "autoexec") end
+        if not isfolder("autoexec") then return end
+        local path = "autoexec/uplink.lua"
+        local current = nil
+        pcall(function()
+            if type(readfile) == "function" and type(isfile) == "function" and isfile(path) then current = readfile(path) end
+        end)
+        local code = bootstrap()
+        if current ~= code then
+            writefile(path, code)
+            log("auto-connect saved to autoexec/uplink.lua")
+        end
+    end)
+end
+installAutoConnect()
 local epoch = Http:GenerateGUID(false)
 local alive = true
 local registered = false
+local announced = false
 local running = {}
 local virtualMachines = {}
 local connections = {}
@@ -325,6 +353,7 @@ end
 G.__UplinkStop = function()
     if not alive then return end
     alive = false
+    if announced then log("disconnected") end
     for id, state in pairs(running) do state.cancelled = true pcall(task.cancel, state.thread) running[id] = nil end
     for id in pairs(watches) do unwatch(id) end
     for _, connection in ipairs(connections) do pcall(function() connection:Disconnect() end) end
@@ -336,19 +365,31 @@ track(player.OnTeleport:Connect(function(status)
     if status ~= Enum.TeleportState.Started then return end
     local queue = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
     if config.autoReconnect ~= false and type(queue) == "function" then
-        local code = 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
-        pcall(queue, code)
+        pcall(queue, bootstrap())
     end
 end))
 task.spawn(function()
     local failures = 0
+    local degraded = false
     while alive do
         if not registered then
             local name = game.Name
             pcall(function() name = game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId).Name end)
-            local value, status = send({action = "register", clientId = clientId, epoch = epoch, name = player.DisplayName, info = {username = player.Name, userId = player.UserId, displayName = player.DisplayName, experience = name, placeId = game.PlaceId, jobId = game.JobId, executor = identifyexecutor and identifyexecutor() or "unknown", runtime = "3.1.0"}, capabilities = capabilities()})
+            local value, status, failure = send({action = "register", clientId = clientId, epoch = epoch, name = player.DisplayName, info = {username = player.Name, userId = player.UserId, displayName = player.DisplayName, experience = name, placeId = game.PlaceId, jobId = game.JobId, executor = identifyexecutor and identifyexecutor() or "unknown", runtime = "3.1.0"}, capabilities = capabilities()})
             registered = value ~= nil
-            if status == 401 or status == 403 then G.__UplinkStop() break end
+            if registered then
+                if not announced or degraded then log("connected as " .. player.DisplayName .. " (" .. name .. ")") end
+                announced = true degraded = false
+            elseif status ~= 401 and status ~= 403 then
+                if not degraded then
+                    degraded = true
+                    log("connection failed (HTTP " .. tostring(status) .. ")" .. (failure and failure.message and ": " .. tostring(failure.message) or "") .. "; retrying")
+                end
+            end
+            if status == 401 or status == 403 then
+                log("token rejected; copy a fresh snippet from the dashboard")
+                G.__UplinkStop() break
+            end
         end
         local interval = 1000
         if registered then
@@ -357,6 +398,7 @@ task.spawn(function()
             local value, status = send({action = "poll", clientId = clientId, epoch = epoch, context = snapshot(), events = events, capacity = math.max(0, 2 - active), nestedCapacity = math.max(0, 2 - nested)})
             if value then
                 failures = 0 interval = value.intervalMs or 1000
+                if degraded then degraded = false log("connection restored") end
                 for _, id in ipairs(value.cancel or {}) do
                     local state = running[id]
                     if state then state.cancelled = true pcall(task.cancel, state.thread) if state.vmScope and virtualMachines[state.vmScope] then virtualMachines[state.vmScope].busy = nil end postResult(state.job, false, {error = "Request cancelled; applied changes were not reversed"}, "cancelled") running[id] = nil end
@@ -366,7 +408,14 @@ task.spawn(function()
                 failures = failures + 1
                 for _, item in ipairs(events) do if #pending < 60 then pending[#pending + 1] = item end end
                 if status == 409 then registered = false end
-                if status == 401 or status == 403 then G.__UplinkStop() break end
+                if status == 401 or status == 403 then
+                    log("token rejected; copy a fresh snippet from the dashboard")
+                    G.__UplinkStop() break
+                end
+                if not degraded then
+                    degraded = true
+                    log("connection lost (HTTP " .. tostring(status) .. "); retrying")
+                end
             end
         else failures = failures + 1 end
         task.wait(failures > 2 and math.min(15, failures) or interval / 1000)
