@@ -11,7 +11,7 @@ local function log(message)
     if type(rconsoleprint) == "function" then pcall(rconsoleprint, "[Uplink] " .. message .. "\n") end
 end
 log("connecting to " .. base)
-local requestHttp = request or http_request or (syn and syn.request)
+local requestHttp = request or http_request or (syn and syn.request) or (fluxus and fluxus.request) or (http and http.request)
 assert(type(requestHttp) == "function", "This executor does not support HTTP requests")
 assert(type(loadstring) == "function" and type(setfenv) == "function", "This executor requires loadstring and setfenv for evaluations")
 local Http = game:GetService("HttpService")
@@ -39,7 +39,14 @@ local function stableClientId()
 end
 local clientId = config.clientId or stableClientId()
 local function bootstrap()
-    return 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
+    return 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\n'
+        .. 'local u=getgenv().Uplink.url.."/client.lua"\n'
+        .. 'local b\n'
+        .. 'local r=(syn and syn.request) or http_request or request or (fluxus and fluxus.request) or (http and http.request)\n'
+        .. 'if type(r)=="function" then local ok,res=pcall(r,{Url=u,Method="GET"}) if ok and type(res)=="table" and type(res.Body)=="string" then b=res.Body end end\n'
+        .. 'if not b then local ok,res=pcall(function() return game:HttpGet(u) end) if ok then b=res end end\n'
+        .. 'assert(type(b)=="string" and #b>0,"[Uplink] could not download client.lua. If the error mentions CRYPT_E_REVOCATION_OFFLINE, open Windows Internet Options > Advanced and uncheck \\"Check for server certificate revocation\\", then run this again.")\n'
+        .. 'loadstring(b)()'
 end
 local function installAutoConnect()
     if config.autoReconnect == false then return end

@@ -290,7 +290,7 @@ export default function DashboardPage({
       setBusy("");
     }
   }
-  const snippet = `getgenv().Uplink = {\n    url = ${JSON.stringify(base)},\n    token = ${JSON.stringify(token)},\n    autoReconnect = true\n}\nloadstring(game:HttpGet(getgenv().Uplink.url .. "/client.lua"))()`;
+  const snippet = `getgenv().Uplink = {\n    url = ${JSON.stringify(base)},\n    token = ${JSON.stringify(token)},\n    autoReconnect = true\n}\nlocal u = getgenv().Uplink.url .. "/client.lua"\nlocal b\nlocal r = (syn and syn.request) or http_request or request or (fluxus and fluxus.request) or (http and http.request)\nif type(r) == "function" then\n    local ok, res = pcall(r, { Url = u, Method = "GET" })\n    if ok and type(res) == "table" and type(res.Body) == "string" then b = res.Body end\nend\nif not b then\n    local ok, res = pcall(function() return game:HttpGet(u) end)\n    if ok then b = res end\nend\nassert(type(b) == "string" and #b > 0, "[Uplink] could not download client.lua. If the error mentions CRYPT_E_REVOCATION_OFFLINE, open Windows Internet Options > Advanced and uncheck \\"Check for server certificate revocation\\", then run this again.")\nloadstring(b)()`;
   const agentLink = base + "/api/bridge?t=" + token;
   const agentInstructions = `${agentLink}\n\nPOST to /api/bridge using the same token.\nStart with {"action":"hello","name":"your name"}.\nRead the returned reference before submitting work.\nAsk me what to do before changing the game.`;
   const filtered = data.clients.filter((c) =>
