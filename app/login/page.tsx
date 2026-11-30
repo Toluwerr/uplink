@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 export default function Login() {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,7 +18,9 @@ export default function Login() {
             const r = await fetch("/api/auth/login", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ password }),
+              body: JSON.stringify(
+                username.trim() ? { username, password } : { password },
+              ),
             });
             const j = await r.json();
             if (!r.ok) throw new Error(j.error);
@@ -29,8 +32,19 @@ export default function Login() {
         }}
       >
         <h1>Sign in</h1>
+        <label className="login-label" htmlFor="username">
+          Username
+          <input
+            id="username"
+            type="text"
+            autoComplete="username"
+            placeholder="optional"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+        </label>
         <label className="login-label" htmlFor="password">
-          Dashboard password
+          Password
           <input
             id="password"
             type="password"
@@ -49,6 +63,9 @@ export default function Login() {
         <button className="button primary" disabled={busy}>
           {busy ? <Loader2 className="spin" size={18} /> : null}Continue
         </button>
+        <a className="login-alt" href="/signup">
+          Create account
+        </a>
       </form>
     </main>
   );

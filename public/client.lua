@@ -14,7 +14,25 @@ local Players = game:GetService("Players")
 local Run = game:GetService("RunService")
 local World = game:GetService("Workspace")
 local player = Players.LocalPlayer
-local clientId = config.clientId or Http:GenerateGUID(false)
+local function stableClientId()
+    local persisted
+    pcall(function()
+        if type(isfile) == "function" and type(readfile) == "function" and type(writefile) == "function" then
+            local path = "uplink-id.txt"
+            if isfile(path) then
+                local content = readfile(path)
+                if type(content) == "string" and #content >= 8 and #content <= 180 then persisted = content end
+            end
+            if not persisted then
+                persisted = "up-" .. Http:GenerateGUID(false)
+                writefile(path, persisted)
+            end
+        end
+    end)
+    if type(persisted) == "string" and #persisted >= 8 then return persisted end
+    return "roblox-" .. tostring(player.UserId)
+end
+local clientId = config.clientId or stableClientId()
 local epoch = Http:GenerateGUID(false)
 local alive = true
 local registered = false
@@ -317,7 +335,7 @@ track(Run.Heartbeat:Connect(function(dt) fpsDelta = fpsDelta * .9 + dt * .1 end)
 track(player.OnTeleport:Connect(function(status)
     if status ~= Enum.TeleportState.Started then return end
     local queue = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
-    if config.autoReconnect == true and type(queue) == "function" then
+    if config.autoReconnect ~= false and type(queue) == "function" then
         local code = 'getgenv().Uplink={url=' .. string.format("%q", base) .. ',token=' .. string.format("%q", config.token) .. ',autoReconnect=true,clientId=' .. string.format("%q", clientId) .. '}\nloadstring(game:HttpGet(getgenv().Uplink.url.."/client.lua"))()'
         pcall(queue, code)
     end

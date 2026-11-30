@@ -186,29 +186,67 @@ export default function DashboardPage({
   useEffect(() => {
     if (!ready || initial) return;
     let source: EventSource | null = null;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let lastMessage = Date.now();
+    let active = true;
+    const refresh = async () => {
+      try {
+        const j = await api("dashboard");
+        if (active) {
+          setData(j);
+          setConnection("Live");
+        }
+      } catch {}
+    };
+    const stopPolling = () => {
+      if (poll) {
+        clearInterval(poll);
+        poll = null;
+      }
+    };
     const open = () => {
       if (document.hidden) return;
+      stopPolling();
+      lastMessage = Date.now();
       source?.close();
       source = new EventSource("/api/dashboard/stream");
       source.onopen = () => setConnection("Live");
       source.onmessage = (e) => {
+        lastMessage = Date.now();
         try {
           setData(JSON.parse(e.data));
           setConnection("Live");
         } catch {}
       };
-      source.onerror = () => setConnection("Reconnecting");
+      source.onerror = () => {
+        if (!poll) setConnection("Reconnecting");
+      };
     };
+    const watchdog = setInterval(() => {
+      if (document.hidden || poll) return;
+      if (Date.now() - lastMessage > 15000) {
+        source?.close();
+        source = null;
+        setConnection("Reconnecting");
+        poll = setInterval(refresh, 4000);
+        void refresh();
+      }
+    }, 5000);
     const visibility = () => {
       if (document.hidden) {
         source?.close();
         source = null;
+        stopPolling();
       } else open();
     };
     open();
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      active = false;
+      clearInterval(watchdog);
+      stopPolling();
       source?.close();
+      source = null;
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [ready, initial]);
@@ -252,8 +290,9 @@ export default function DashboardPage({
       setBusy("");
     }
   }
-  const snippet = `getgenv().Uplink = {\n    url = ${JSON.stringify(base)},\n    token = ${JSON.stringify(token)}\n}\nloadstring(game:HttpGet(getgenv().Uplink.url .. "/client.lua"))()`;
+  const snippet = `getgenv().Uplink = {\n    url = ${JSON.stringify(base)},\n    token = ${JSON.stringify(token)},\n    autoReconnect = true\n}\nloadstring(game:HttpGet(getgenv().Uplink.url .. "/client.lua"))()`;
   const agentLink = base + "/api/bridge?t=" + token;
+  const agentInstructions = `${agentLink}\n\nPOST to /api/bridge using the same token.\nStart with {"action":"hello","name":"your name"}.\nRead the returned reference before submitting work.\nAsk me what to do before changing the game.`;
   const filtered = data.clients.filter((c) =>
     (c.name + " " + c.info.username + " " + c.info.experience)
       .toLowerCase()
@@ -856,21 +895,21 @@ export default function DashboardPage({
               {copied === "agent" ? <Check /> : <Copy />}
             </button>
           </div>
-          <details className="agent-details">
+          <details className="agent-details" open>
             <summary>
               Agent instructions
               <ChevronDown />
             </summary>
-            <pre>{`Read the private connection link.\nPOST to /api/bridge using the same token.\nStart with {"action":"hello","name":"your name"}.\nRead the returned reference before submitting work.\nAsk me what to do before changing the game.`}</pre>
+            <pre>{agentInstructions.replace(token, "<private token>")}</pre>
           </details>
           <div className="dialog-footer">
             <span className="text14 secondary">Keep this link private.</span>
             <button
               className="button primary"
-              onClick={() => void copy(agentLink, "agent")}
+              onClick={() => void copy(agentInstructions, "agent")}
             >
               {copied === "agent" ? <Check /> : <Copy />}
-              {copied === "agent" ? "Copied" : "Copy connection link"}
+              {copied === "agent" ? "Copied" : "Copy instructions"}
             </button>
           </div>
         </Dialog>

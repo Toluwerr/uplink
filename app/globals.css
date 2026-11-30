@@ -1194,6 +1194,15 @@ option {
 .login-form > .button {
   height: 44px;
 }
+.login-alt {
+  text-align: center;
+  font-size: 14px;
+  color: var(--secondary);
+  text-decoration: none;
+}
+.login-alt:hover {
+  color: var(--text);
+}
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
