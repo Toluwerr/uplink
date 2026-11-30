@@ -77,15 +77,22 @@ if [ -f "./next-service-dist/server.js" ]; then
     export HOSTNAME="${HOSTNAME:-0.0.0.0}"
     export DATABASE_URL="${DATABASE_URL:-$DEFAULT_PACKAGED_DATABASE_URL}"
 
-    # Uplink (Next.js app) reads UPLINK_DB_PATH, not DATABASE_URL. Point it at
-    # the packaged workspace database (db/uplink.sqlite) so the bridge token
-    # stays stable across container cold starts instead of regenerating a
-    # fresh container-local database on every boot. Real env vars win over
-    # the .env file bundled inside next-service-dist, so this export takes
-    # precedence. Skipped if UPLINK_DB_PATH is already provided externally.
-    if [ -z "${UPLINK_DB_PATH:-}" ] && [ -f "$BUILD_DIR/db/uplink.sqlite" ]; then
+    # Uplink (Next.js app) reads UPLINK_DB_PATH, not DATABASE_URL. The runtime
+    # database lives at a fixed path ($BUILD_DIR/db/uplink.sqlite) that is NOT
+    # shipped in the deployment package (database-runtime-build.sh skips it), so
+    # redeploys keep the live database instead of overwriting it with the
+    # sandbox seed. On a fresh container the app creates the file; workspace
+    # tokens are deterministic and self-healing, so client snippets keep
+    # working across cold starts and redeploys. Real env vars win over the
+    # .env file bundled inside next-service-dist.
+    if [ -z "${UPLINK_DB_PATH:-}" ]; then
         export UPLINK_DB_PATH="$BUILD_DIR/db/uplink.sqlite"
-        echo "🔗 Uplink workspace database (packaged): $UPLINK_DB_PATH"
+        if [ -f "$UPLINK_DB_PATH" ]; then
+            echo "🔗 Uplink workspace database (existing): $UPLINK_DB_PATH"
+        else
+            mkdir -p "$BUILD_DIR/db"
+            echo "🔗 Uplink workspace database (fresh): $UPLINK_DB_PATH"
+        fi
     fi
 
     # Safety net: the sandbox project .env can be reset by platform
