@@ -29,18 +29,27 @@ if [ -f "$SOURCE_DB_PATH" ]; then
         esac
     done
 else
-    echo "ℹ️  未找到 Preview 数据库 db/custom.db，将初始化空的生产数据库"
+    echo "ℹ️  未找到 Preview 数据库 db/custom.db（沙盒回收后 gitignore 文件会丢失），在构建产物中初始化新数据库"
+    # db/custom.db 被 .gitignore 忽略，沙盒回收后源文件可能不存在。start.sh 在
+    # 生产环境硬性要求部署包内存在 db/custom.db（否则启动终止），所以这里必须
+    # 在构建产物中生成一个。initialize-db.mjs 读取 UPLINK_DB_PATH（不读
+    # DATABASE_URL），显式传入目标路径（进程环境变量优先级高于 bun 的 .env
+    # 自动加载，且 node 子进程不加载 .env）。
+    (
+        cd "$PROJECT_DIR"
+        UPLINK_DB_PATH="$TARGET_DB_PATH" DATABASE_URL="file:$TARGET_DB_PATH" bun run db:push
+    ) || echo "⚠️  db:push 初始化失败，稍后尝试自愈创建空数据库"
 fi
 
-echo "🗄️  同步构建产物中的数据库结构..."
-(
-    cd "$PROJECT_DIR"
-    DATABASE_URL="file:$TARGET_DB_PATH" bun run db:push
-)
-
+# 自愈：以上任何路径都未生成目标数据库时，直接创建一个空的合法 SQLite 文件。
+# 部署包必须包含 db/custom.db（start.sh 启动门槛），但 Uplink 应用本身只使用
+# UPLINK_DB_PATH 指向的 uplink.sqlite，不读取 custom.db，因此空库即可通过启动。
 if [ ! -f "$TARGET_DB_PATH" ]; then
-    echo "❌ 数据库初始化命令执行成功，但未生成 $TARGET_DB_PATH"
-    exit 1
+    echo "⚠️  构建产物缺少 $TARGET_DB_PATH，自愈创建空 SQLite 数据库..."
+    if ! node -e "new (require('node:sqlite').DatabaseSync)(process.argv[1]).close()" "$TARGET_DB_PATH"; then
+        echo "❌ 无法创建 $TARGET_DB_PATH"
+        exit 1
+    fi
 fi
 
 echo "✅ 构建产物数据库已准备完成"
