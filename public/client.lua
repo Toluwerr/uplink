@@ -1,3 +1,8 @@
+-- Uplink client (protocol uplink/3)
+-- HTTP transport order: request / http_request / syn.request / fluxus.request / http.request.
+-- The executor-native request function is preferred over game:HttpGet because some
+-- Windows setups fail schannel certificate revocation checks (CRYPT_E_REVOCATION_OFFLINE);
+-- game:HttpGet is only the fallback in the bootstrap snippet, never here.
 local G = (getgenv and getgenv()) or _G
 if type(G.__UplinkStop) == "function" then pcall(G.__UplinkStop) end
 if type(G.__GameLinkCleanup) == "function" then pcall(G.__GameLinkCleanup) end
