@@ -399,7 +399,7 @@ task.spawn(function()
                 end
             end
             if status == 401 or status == 403 then
-                log("token rejected; copy a fresh snippet from the dashboard")
+                log(failure and failure.code == "CLIENT_REVOKED" and "unlinked from the dashboard; run the snippet again to reconnect" or "token rejected; copy a fresh snippet from the dashboard")
                 G.__UplinkStop() break
             end
         end
@@ -407,7 +407,7 @@ task.spawn(function()
         if registered then
             local active, nested = 0, 0 for _, state in pairs(running) do if state.job.lane == "nested" then nested = nested + 1 else active = active + 1 end end
             local events = pending pending = {}
-            local value, status = send({action = "poll", clientId = clientId, epoch = epoch, context = snapshot(), events = events, capacity = math.max(0, 2 - active), nestedCapacity = math.max(0, 2 - nested)})
+            local value, status, failure = send({action = "poll", clientId = clientId, epoch = epoch, context = snapshot(), events = events, capacity = math.max(0, 2 - active), nestedCapacity = math.max(0, 2 - nested)})
             if value then
                 failures = 0 interval = value.intervalMs or 1000
                 if degraded then degraded = false log("connection restored") end
@@ -421,7 +421,7 @@ task.spawn(function()
                 for _, item in ipairs(events) do if #pending < 60 then pending[#pending + 1] = item end end
                 if status == 409 then registered = false end
                 if status == 401 or status == 403 then
-                    log("token rejected; copy a fresh snippet from the dashboard")
+                    log(failure and failure.code == "CLIENT_REVOKED" and "unlinked from the dashboard; run the snippet again to reconnect" or "token rejected; copy a fresh snippet from the dashboard")
                     G.__UplinkStop() break
                 end
                 if not degraded then

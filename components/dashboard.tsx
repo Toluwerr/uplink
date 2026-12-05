@@ -425,12 +425,6 @@ export default function DashboardPage({
             </div>
           </div>
           <div className="row gap12">
-            <span
-              className={"connection-label " + (!c.online ? "offline" : "")}
-            >
-              {c.online ? <Link2 /> : <WifiOff />}
-              {c.online ? "Connected" : c.disabled ? "Unlinked" : "Offline"}
-            </span>
             <button
               className="icon destructive-hover"
               aria-label="Unlink selected client"
@@ -681,13 +675,6 @@ export default function DashboardPage({
                       <div>
                         <strong>{c.name}</strong>
                         <span>{c.info.experience || "Roblox"}</span>
-                        <small>
-                          {c.online
-                            ? "Connected"
-                            : c.disabled
-                              ? "Unlinked"
-                              : since(c.seen)}
-                        </small>
                       </div>
                       {selected === c.id ? (
                         <span className="selection-check">
@@ -917,7 +904,7 @@ export default function DashboardPage({
       {dialog === "revoke" && client && (
         <Dialog title="Unlink client?" onClose={() => setDialog(null)}>
           <p className="dialog-description">
-            {client.name} will need a new setup snippet to reconnect.
+            Run the setup snippet again to reconnect.
           </p>
           <div className="dialog-footer">
             <button

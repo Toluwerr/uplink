@@ -246,7 +246,7 @@ export async function dashboard(w: string) {
   const [cs, as, rs, es] = await Promise.all([
     db
       .prepare(
-        "SELECT c.*,h.seen AS native_host_seen FROM bridge_clients c LEFT JOIN bridge_native_hosts h ON h.workspace=c.workspace AND h.client_id=c.id AND h.epoch=c.epoch WHERE c.workspace=? ORDER BY c.seen DESC LIMIT 100",
+        "SELECT c.*,h.seen AS native_host_seen FROM bridge_clients c LEFT JOIN bridge_native_hosts h ON h.workspace=c.workspace AND h.client_id=c.id AND h.epoch=c.epoch WHERE c.workspace=? AND c.disabled=0 ORDER BY c.seen DESC LIMIT 100",
       )
       .bind(w)
       .all<any>(),
@@ -675,10 +675,10 @@ async function clientRequest(w: any, b: any) {
       "Use a new client identifier.",
       404,
     );
-  if (existing?.disabled)
+  if (existing?.disabled && b.action !== "register")
     throw new BridgeError(
       "CLIENT_REVOKED",
-      "Run a new client setup snippet to reconnect.",
+      "Run the client snippet to reconnect.",
       403,
     );
   if (b.action === "host-register") {
@@ -744,7 +744,7 @@ async function clientRequest(w: any, b: any) {
         .run();
     await db
       .prepare(
-        "INSERT INTO bridge_clients (id,workspace,epoch,name,info,capabilities,created,seen) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,name=excluded.name,info=excluded.info,capabilities=excluded.capabilities,seen=excluded.seen",
+        "INSERT INTO bridge_clients (id,workspace,epoch,name,info,capabilities,created,seen) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,name=excluded.name,info=excluded.info,capabilities=excluded.capabilities,seen=excluded.seen,disabled=0",
       )
       .bind(
         id,
